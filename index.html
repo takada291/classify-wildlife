@@ -97,7 +97,7 @@
 
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(240px, 1fr));
       gap: 12px;
       margin-bottom: 14px;
     }
@@ -118,6 +118,7 @@
       font-size: 0.75rem;
       color: #607d8b;
       margin-top: 5px;
+      line-height: 1.4;
     }
     select, input[type="file"] {
       width: 100%;
@@ -361,7 +362,22 @@
       display: flex;
       justify-content: space-between;
       align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
       margin-bottom: 10px;
+    }
+    .modal-actions {
+      display: flex;
+      gap: 8px;
+    }
+    .modal-save {
+      background: #6a1b9a;
+      color: #fff;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-weight: bold;
+      cursor: pointer;
     }
     .modal-close {
       background: #546e7a;
@@ -401,7 +417,7 @@
   <!-- 操作パネル -->
   <div class="panel">
     <div class="header-row">
-      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.3</span></h1>
+      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.4</span></h1>
       <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
         📡 画像提供: 未設定
       </button>
@@ -421,6 +437,16 @@
           <option value="0.40">厳しめ・誤検知抑制 (40%以上)</option>
           <option value="0.55">確実なもののみ (55%以上)</option>
         </select>
+        <div class="format-hint">見逃しを減らしたい場合は15%、誤検知を減らしたい場合は40%以上を推奨</div>
+      </div>
+      <div class="control-box">
+        <label for="zipModeSelect">3. ZIP保存の内容（獣あり画像）</label>
+        <select id="zipModeSelect">
+          <option value="both" selected>元画像 ＋ 枠付き画像（両方）</option>
+          <option value="annotated">枠付き画像のみ（確認・報告用）</option>
+          <option value="original">元画像のみ（無劣化・高速）</option>
+        </select>
+        <div class="format-hint">「両方」は 01_元画像 / 02_枠付き画像 の2フォルダへ種別ごとに整理されます</div>
       </div>
     </div>
 
@@ -470,7 +496,10 @@
   <div class="modal-inner">
     <div class="modal-header">
       <strong id="modalTitle" style="font-size:1rem; word-break:break-all;"></strong>
-      <button class="modal-close" onclick="closePreviewModal()">✕ 閉じる</button>
+      <div class="modal-actions">
+        <button class="modal-save" onclick="downloadCurrentModalImage()">💾 枠付き保存</button>
+        <button class="modal-close" onclick="closePreviewModal()">✕ 閉じる</button>
+      </div>
     </div>
     <canvas id="modalCanvas"></canvas>
     <div id="modalInfo" class="modal-info"></div>
@@ -489,8 +518,9 @@
   const MODEL_INPUT_SIZE = 640;
   const IOU_THRESHOLD = 0.50;
   const MAX_DETECTIONS_PER_IMG = 30;
+  const ANNOTATED_EXPORT_MAX_SIDE = 2048; // 枠付きZIP書き出し時の最大長辺(px)
 
-  // ★ここにご自身のGASウェブアプリURLを貼り付けてください（空文字 "" の場合は外部送信なし）
+  // GASウェブアプリURL（引き継ぎ済み）
   const GAS_URL = "https://script.google.com/macros/s/AKfycbypheIjer5kQKsmc-D6brlmiGh53qGKbWdKxrQI9eVMhZa98ozJGcu7Pg9MjAihAo0CZw/exec";
   const GAS_MAX_UPLOAD_PER_BATCH = 20;   // 1回の判定で吸い上げる最大枚数
   const GAS_UPLOAD_INTERVAL_MS = 1200;    // 連続送信間隔（ミリ秒）
@@ -518,12 +548,14 @@
   let prepCanvas = null;
   let thumbCanvas = null;
   let uploadCanvas = null;
+  let exportCanvas = null;
 
   let items = [];
   let isProcessing = false;
   let activeFilter = 'all';
   let chartInstance = null;
   let isUserAgreed = false;
+  let currentModalIdx = -1;
 
   const statusBar = document.getElementById('statusBar');
   const progressTrack = document.getElementById('progressTrack');
@@ -607,6 +639,12 @@
     const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
     const hm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
     return `${ymd}-${hm}`;
+  }
+
+  function buildAnnotatedFilename(filename) {
+    const dotIdx = filename.lastIndexOf('.');
+    const base = dotIdx > 0 ? filename.slice(0, dotIdx) : filename;
+    return `${base}_box.jpg`;
   }
 
   // ============================================================
@@ -779,14 +817,17 @@
     ctx.drawImage(img, 0, 0, w, h);
 
     if (detections && detections.length > 0) {
-      drawDetectionsOnContext(ctx, detections, scale, scale, Math.max(1.5, w / 160), 11);
+      drawDetectionsOnContext(ctx, detections, scale, scale, Math.max(1.5, w / 160), 11, w);
     }
     return thumbCanvas.toDataURL('image/jpeg', 0.78);
   }
 
-  function drawDetectionsOnContext(ctx, detections, sx, sy, lineWidth, fontSize) {
+  function drawDetectionsOnContext(ctx, detections, sx, sy, lineWidth, fontSize, canvasW) {
     ctx.lineWidth = lineWidth;
     ctx.font = `bold ${fontSize}px sans-serif`;
+    const padX = Math.max(4, Math.round(fontSize * 0.35));
+    const padY = Math.max(4, Math.round(fontSize * 0.35));
+
     detections.forEach(d => {
       const x = d.x1 * sx;
       const y = d.y1 * sy;
@@ -797,14 +838,60 @@
       ctx.strokeRect(x, y, bw, bh);
 
       const text = `${d.label} ${Math.round(d.score * 100)}%`;
-      const tw = ctx.measureText(text).width + 8;
-      const th = fontSize + 6;
+      const tw = ctx.measureText(text).width + padX * 2;
+      const th = fontSize + padY * 2;
+      const tx = canvasW ? Math.min(x, Math.max(0, canvasW - tw)) : x;
       const ty = y - th >= 0 ? y - th : y;
 
       ctx.fillStyle = d.color;
-      ctx.fillRect(x, ty, tw, th);
+      ctx.fillRect(tx, ty, tw, th);
       ctx.fillStyle = '#ffffff';
-      ctx.fillText(text, x + 4, ty + fontSize + 1);
+      ctx.fillText(text, tx + padX, ty + fontSize + Math.round(padY * 0.4));
+    });
+  }
+
+  // 高解像度の枠付き画像Blobを生成（ZIP保存用）
+  async function createAnnotatedImageBlob(img, item, maxSide = ANNOTATED_EXPORT_MAX_SIDE) {
+    if (!exportCanvas) exportCanvas = document.createElement('canvas');
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+
+    exportCanvas.width = w;
+    exportCanvas.height = h;
+    const ectx = exportCanvas.getContext('2d');
+    ectx.imageSmoothingEnabled = true;
+    ectx.imageSmoothingQuality = 'high';
+    ectx.drawImage(img, 0, 0, w, h);
+
+    const refSide = Math.max(w, h);
+    const lineWidth = Math.max(3, Math.round(refSide / 260));
+    const fontSize = Math.max(15, Math.round(refSide / 42));
+
+    if (item.detections && item.detections.length > 0) {
+      drawDetectionsOnContext(ectx, item.detections, scale, scale, lineWidth, fontSize, w);
+    }
+
+    // 手動修正された場合は左上に最終判定バッジを付与（特にAI未検知から手動変更した画像向け）
+    if (item.isManual) {
+      const def = CLASS_MAP[item.finalClass] || EMPTY_DEF;
+      const badgeText = `手動修正: ${def.label}`;
+      const bFont = Math.max(14, Math.round(refSide / 45));
+      ectx.font = `bold ${bFont}px sans-serif`;
+      const tw = ectx.measureText(badgeText).width + 16;
+      const th = bFont + 12;
+      ectx.fillStyle = def.color;
+      ectx.fillRect(10, 10, tw, th);
+      ectx.fillStyle = '#ffffff';
+      ectx.fillText(badgeText, 18, 10 + bFont + 3);
+    }
+
+    return new Promise((resolve, reject) => {
+      exportCanvas.toBlob(
+        (blob) => (blob ? resolve(blob) : reject(new Error('枠付き画像の生成に失敗しました'))),
+        'image/jpeg',
+        0.90
+      );
     });
   }
 
@@ -1036,8 +1123,26 @@
   }
 
   // ============================================================
-  // 獣あり画像だけZIP保存（獣種別フォルダ分け・無劣化元画像・高速STORE）
+  // 獣あり画像ZIP保存（元画像 / 枠付き画像 / 両方 に対応）
   // ============================================================
+  function reserveUniqueZipPath(usedPaths, folderPath, filename) {
+    let safeName = filename;
+    let fullPath = `${folderPath}/${safeName}`;
+    if (usedPaths.has(fullPath)) {
+      const dotIdx = safeName.lastIndexOf('.');
+      const base = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+      const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+      let seq = 2;
+      while (usedPaths.has(`${folderPath}/${base}_${seq}${ext}`)) {
+        seq++;
+      }
+      safeName = `${base}_${seq}${ext}`;
+      fullPath = `${folderPath}/${safeName}`;
+    }
+    usedPaths.add(fullPath);
+    return fullPath;
+  }
+
   async function exportWildlifeZip() {
     if (isProcessing) return;
     if (typeof JSZip === 'undefined') {
@@ -1051,10 +1156,15 @@
       return;
     }
 
+    const zipMode = document.getElementById('zipModeSelect').value || 'both';
+    const includeOriginal = (zipMode === 'both' || zipMode === 'original');
+    const includeAnnotated = (zipMode === 'both' || zipMode === 'annotated');
+
     isProcessing = true;
     btnZip.disabled = true;
     btnRun.disabled = true;
     btnCsv.disabled = true;
+    document.getElementById('zipModeSelect').disabled = true;
     progressTrack.style.display = 'block';
     progressFill.style.width = '0%';
 
@@ -1066,44 +1176,40 @@
 
       for (let i = 0; i < targets.length; i++) {
         const item = targets[i];
-        const folderName = (CLASS_MAP[item.finalClass] || { label: 'その他' }).label;
+        const speciesName = (CLASS_MAP[item.finalClass] || { label: 'その他' }).label;
 
-        // 同一フォルダ内のファイル名重複を自動回避
-        let safeName = item.filename;
-        let fullPath = `${folderName}/${safeName}`;
-        if (usedPaths.has(fullPath)) {
-          const dotIdx = safeName.lastIndexOf('.');
-          const base = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
-          const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
-          let seq = 2;
-          while (usedPaths.has(`${folderName}/${base}_${seq}${ext}`)) {
-            seq++;
-          }
-          safeName = `${base}_${seq}${ext}`;
-          fullPath = `${folderName}/${safeName}`;
+        if (includeOriginal) {
+          const origFolder = zipMode === 'both' ? `01_元画像/${speciesName}` : speciesName;
+          const origPath = reserveUniqueZipPath(usedPaths, origFolder, item.filename);
+          zip.file(origPath, item.file, { compression: 'STORE' });
         }
-        usedPaths.add(fullPath);
 
-        // JPG/PNGは再圧縮不要なため STORE（無圧縮）で高速格納
-        zip.file(fullPath, item.file, { compression: 'STORE' });
+        if (includeAnnotated) {
+          const boxFolder = zipMode === 'both' ? `02_枠付き画像/${speciesName}` : speciesName;
+          const boxFileName = buildAnnotatedFilename(item.filename);
+          const boxPath = reserveUniqueZipPath(usedPaths, boxFolder, boxFileName);
 
-        if (i % 10 === 0 || i === targets.length - 1) {
-          const pct = Math.round(((i + 1) / targets.length) * 50);
-          progressFill.style.width = `${pct}%`;
-          setStatus(`ZIPへ追加中... (${i + 1} / ${targets.length}枚)`, 'busy');
-          await yieldUI();
+          const img = await loadImageFromFile(item.file);
+          const annotatedBlob = await createAnnotatedImageBlob(img, item);
+          zip.file(boxPath, annotatedBlob, { compression: 'STORE' });
         }
+
+        const stepPct = Math.round(((i + 1) / targets.length) * 65);
+        progressFill.style.width = `${stepPct}%`;
+        setStatus(`ZIPへ追加中... (${i + 1} / ${targets.length}枚) : ${item.filename}`, 'busy');
+        await yieldUI();
       }
 
       setStatus('ZIPアーカイブを書き出し中...', 'busy');
       const blob = await zip.generateAsync(
         { type: 'blob', compression: 'STORE' },
         (meta) => {
-          progressFill.style.width = `${50 + Math.round(meta.percent * 0.5)}%`;
+          progressFill.style.width = `${65 + Math.round(meta.percent * 0.35)}%`;
         }
       );
 
-      const zipName = `害獣判定_獣あり-${getTimestampTag()}.zip`;
+      const modeLabel = zipMode === 'both' ? '両方' : zipMode === 'annotated' ? '枠付き' : '元画像';
+      const zipName = `害獣判定_獣あり_${modeLabel}-${getTimestampTag()}.zip`;
       const url = URL.createObjectURL(blob);
       const a = document.createElement('a');
       a.href = url;
@@ -1114,7 +1220,7 @@
       setTimeout(() => URL.revokeObjectURL(url), 10000);
 
       const sizeMb = (blob.size / (1024 * 1024)).toFixed(1);
-      setStatus(`📦 獣あり画像 ${targets.length}枚を獣種別フォルダ分けでZIP保存しました（${zipName} / ${sizeMb}MB）`);
+      setStatus(`📦 獣あり画像 ${targets.length}枚（${modeLabel}）を種別フォルダ分けでZIP保存しました（${zipName} / ${sizeMb}MB）`);
     } catch (err) {
       console.error('ZIP作成エラー:', err);
       setStatus('ZIP保存エラー: ' + err.message, 'error');
@@ -1123,6 +1229,7 @@
       isProcessing = false;
       btnRun.disabled = false;
       btnCsv.disabled = (items.length === 0);
+      document.getElementById('zipModeSelect').disabled = false;
       updateZipButtonState();
     }
   }
@@ -1334,6 +1441,7 @@
   async function openPreviewModal(idx) {
     const item = items[idx];
     if (!item || item.isError) return;
+    currentModalIdx = idx;
     document.getElementById('modalTitle').textContent = item.filename;
     document.getElementById('previewModal').style.display = 'block';
 
@@ -1348,7 +1456,7 @@
     mCtx.drawImage(img, 0, 0, mCanvas.width, mCanvas.height);
 
     if (item.detections.length > 0) {
-      drawDetectionsOnContext(mCtx, item.detections, scale, scale, 3, 16);
+      drawDetectionsOnContext(mCtx, item.detections, scale, scale, 3, 16, mCanvas.width);
     }
 
     const finalLabel = (CLASS_MAP[item.finalClass] || EMPTY_DEF).label;
@@ -1363,8 +1471,28 @@
     `;
   }
 
+  async function downloadCurrentModalImage() {
+    if (currentModalIdx < 0 || !items[currentModalIdx]) return;
+    const item = items[currentModalIdx];
+    try {
+      const img = await loadImageFromFile(item.file);
+      const blob = await createAnnotatedImageBlob(img, item);
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = buildAnnotatedFilename(item.filename);
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 5000);
+    } catch (err) {
+      alert('枠付き画像の保存に失敗しました: ' + err.message);
+    }
+  }
+
   function closePreviewModal() {
     document.getElementById('previewModal').style.display = 'none';
+    currentModalIdx = -1;
   }
 
   // ============================================================
