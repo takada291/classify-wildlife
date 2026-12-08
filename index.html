@@ -34,11 +34,11 @@
       background-color: var(--bg);
       color: var(--text);
       margin: 0;
-      padding: 14px;
+      padding: 16px;
       padding-bottom: 50px;
     }
     .container {
-      max-width: 1100px;
+      max-width: 1140px;
       margin: 0 auto;
       display: flex;
       flex-direction: column;
@@ -95,7 +95,7 @@
 
     .controls-grid {
       display: grid;
-      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      grid-template-columns: repeat(auto-fit, minmax(260px, 1fr));
       gap: 12px;
       margin-bottom: 14px;
     }
@@ -111,6 +111,11 @@
       font-weight: bold;
       margin-bottom: 6px;
       color: #37474f;
+    }
+    .format-hint {
+      font-size: 0.75rem;
+      color: #607d8b;
+      margin-top: 5px;
     }
     select, input[type="file"] {
       width: 100%;
@@ -239,7 +244,8 @@
     }
     .thumb-card.has-animal { border-color: #66bb6a; }
     .thumb-card.is-person { border-color: #42a5f5; }
-    .thumb-card.is-empty { border-color: #cfd8dc; opacity: 0.82; }
+    .thumb-card.is-empty { border-color: #cfd8dc; opacity: 0.85; }
+    .thumb-card.is-error { border-color: #e57373; background: #fff8f8; }
 
     .thumb-img-wrap {
       position: relative;
@@ -248,11 +254,30 @@
       cursor: zoom-in;
       overflow: hidden;
     }
+    .thumb-card.is-error .thumb-img-wrap {
+      cursor: default;
+      background: #2b1d1d;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+    }
     .thumb-img-wrap img {
       width: 100%;
       height: 100%;
       object-fit: contain;
       display: block;
+    }
+    .error-placeholder {
+      color: #ffcdd2;
+      text-align: center;
+      padding: 12px;
+      font-size: 0.8rem;
+      line-height: 1.5;
+    }
+    .error-placeholder .err-icon {
+      font-size: 1.8rem;
+      display: block;
+      margin-bottom: 4px;
     }
     .badge-top-left {
       position: absolute;
@@ -294,6 +319,10 @@
       color: #607d8b;
       font-size: 0.75rem;
       min-height: 1.1em;
+    }
+    .detail-text.err-text {
+      color: #c62828;
+      font-weight: bold;
     }
     .manual-select {
       padding: 5px 6px;
@@ -369,7 +398,7 @@
   <!-- 操作パネル -->
   <div class="panel">
     <div class="header-row">
-      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.1</span></h1>
+      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.2</span></h1>
       <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
         📡 画像提供: 未設定
       </button>
@@ -378,7 +407,8 @@
     <div class="controls-grid">
       <div class="control-box">
         <label for="imageInput">1. トレイルカメラ写真を選択（複数可）</label>
-        <input type="file" id="imageInput" accept="image/*" multiple>
+        <input type="file" id="imageInput" accept="image/jpeg,image/png,image/webp,image/*" multiple>
+        <div class="format-hint">対応形式：JPG / PNG / WebP（※iPhoneのHEIC形式はPCブラウザ非対応のためJPG変換が必要です）</div>
       </div>
       <div class="control-box">
         <label for="thresholdSelect">2. AI検出感度（信頼度しきい値）</label>
@@ -399,7 +429,7 @@
     </div>
 
     <div id="statusBar" class="status-bar">
-      複数枚の画像を選択し、「一括AI判定スタート」を押してください（端末内処理・通信費ゼロ）。
+      複数枚の画像を選択し、「一括AI判定スタート」を押してください（PCブラウザ内処理・通信費ゼロ）。
     </div>
     <div id="progressTrack" class="progress-track">
       <div id="progressFill" class="progress-fill"></div>
@@ -419,7 +449,7 @@
   <div class="panel">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <h2 style="margin:0; font-size:1.05rem; color:#1b5e20;">🖼️ 判定結果ギャラリー</h2>
-      <span style="font-size:0.8rem; color:#607d8b;">画像タップで拡大 ／ プルダウンで手動修正可</span>
+      <span style="font-size:0.8rem; color:#607d8b;">画像クリックで拡大 ／ プルダウンで手動修正可</span>
     </div>
     <div id="filterBar" class="filter-bar"></div>
     <div id="gallery" class="gallery"></div>
@@ -427,7 +457,7 @@
 
   <div class="footer-note">
     ONNX Runtime Web (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
-    ※ 判定処理はすべてお使いのブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
+    ※ 判定処理はすべてお使いのPCブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
   </div>
 </div>
 
@@ -445,7 +475,7 @@
 
 <script>
   // ============================================================
-  // 設定エリア（ここだけ環境に合わせて調整可能）
+  // 設定エリア
   // ============================================================
   const ONNX_MODEL_PARTS = [
     './yolox_s_wildlife.onnx.part1',
@@ -456,7 +486,7 @@
   const IOU_THRESHOLD = 0.50;
   const MAX_DETECTIONS_PER_IMG = 30;
 
-  // Google Apps Script WebアプリURL（未設定 "" の場合は一切外部送信しません）
+  // ★ここにご自身のGASウェブアプリURLを貼り付けてください（空文字 "" の場合は外部送信なし）
   const GAS_URL = "https://script.google.com/macros/s/AKfycbypheIjer5kQKsmc-D6brlmiGh53qGKbWdKxrQI9eVMhZa98ozJGcu7Pg9MjAihAo0CZw/exec";
   const GAS_MAX_UPLOAD_PER_BATCH = 20;   // 1回の判定で吸い上げる最大枚数
   const GAS_UPLOAD_INTERVAL_MS = 1200;    // 連続送信間隔（ミリ秒）
@@ -472,10 +502,12 @@
     { key: 'serow',  label: 'カモシカ', color: '#7b1fa2' }
   ];
   const EMPTY_DEF = { key: 'none', label: '空振り', color: '#78909c' };
+  const UNSUPPORTED_DEF = { key: 'unsupported', label: '読込不可', color: '#c62828' };
 
   const CLASS_MAP = {};
   CLASS_DEFS.forEach(d => { CLASS_MAP[d.key] = d; });
   CLASS_MAP[EMPTY_DEF.key] = EMPTY_DEF;
+  CLASS_MAP[UNSUPPORTED_DEF.key] = UNSUPPORTED_DEF;
   // ============================================================
 
   let ortSession = null;
@@ -483,9 +515,9 @@
   let thumbCanvas = null;
   let uploadCanvas = null;
 
-  let items = [];           // 読み込んだ各画像の状態・判定結果
+  let items = [];
   let isProcessing = false;
-  let activeFilter = 'all'; // 'all' | 'wildlife' | 'none' | 各class key
+  let activeFilter = 'all';
   let chartInstance = null;
   let isUserAgreed = false;
 
@@ -498,7 +530,6 @@
   const btnCsv = document.getElementById('btnCsv');
   const btnLoadModel = document.getElementById('btnLoadModel');
 
-  // 起動時処理
   window.addEventListener('DOMContentLoaded', () => {
     renderFilterButtons();
     initConsent();
@@ -544,6 +575,10 @@
   function setStatus(msg, type = 'normal') {
     statusBar.textContent = msg;
     statusBar.className = 'status-bar' + (type === 'busy' ? ' busy' : type === 'error' ? ' error' : '');
+  }
+
+  function isHeicFile(filename) {
+    return /\.(heic|heif)$/i.test(filename || '');
   }
 
   // ============================================================
@@ -604,14 +639,13 @@
   }
 
   // ============================================================
-  // 画像選択（メモリ節約のため軽量サムネイルのみ生成）
+  // 画像選択（HEIC・読込エラーを事前に判別して分離）
   // ============================================================
   document.getElementById('imageInput').addEventListener('change', async (e) => {
     if (isProcessing) return;
     const files = Array.from(e.target.files || []);
     if (files.length === 0) return;
 
-    // ファイル名順（トレイルカメラの連番順）にソート
     files.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
 
     items = files.map((file, idx) => ({
@@ -622,12 +656,14 @@
       origH: 0,
       thumbUrl: '',
       annotatedThumbUrl: '',
-      detections: [],      // [{x1,y1,x2,y2,score,classKey,label,color}]
-      aiClass: 'waiting',  // 'waiting' | 'none' | class key
+      detections: [],
+      aiClass: 'waiting',
       finalClass: 'waiting',
       maxScore: 0,
       hasPerson: false,
       isManual: false,
+      isError: false,
+      errorMsg: '',
       uploaded: false
     }));
 
@@ -640,19 +676,27 @@
     progressTrack.style.display = 'block';
     progressFill.style.width = '0%';
 
-    // 初期カード枠だけ描画してから軽量サムネイルを順次生成
     renderGallery();
 
+    let errCount = 0;
     for (let i = 0; i < items.length; i++) {
       try {
         const img = await loadImageFromFile(items[i].file);
         items[i].origW = img.width;
         items[i].origH = img.height;
         items[i].thumbUrl = createThumbDataUrl(img, 360, []);
-        updateCardElement(i);
       } catch (err) {
-        console.warn('画像読込スキップ:', items[i].filename, err);
+        console.warn('画像読込不可:', items[i].filename, err);
+        items[i].isError = true;
+        items[i].aiClass = 'unsupported';
+        items[i].finalClass = 'unsupported';
+        items[i].errorMsg = isHeicFile(items[i].filename)
+          ? 'HEIC非対応（JPG変換が必要）'
+          : '画像読込エラー（非対応形式または破損）';
+        errCount++;
       }
+      updateCardElement(i);
+
       if (i % 5 === 0 || i === items.length - 1) {
         progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
         await yieldUI();
@@ -660,8 +704,18 @@
     }
 
     progressTrack.style.display = 'none';
-    btnRun.disabled = false;
-    setStatus(`${items.length}枚の画像を読み込みました。「一括AI判定スタート」を押してください。`);
+    renderFilterButtons();
+
+    const validCount = items.length - errCount;
+    btnRun.disabled = (validCount === 0);
+    if (errCount > 0) {
+      setStatus(
+        `${items.length}枚を選択しました（判定可能: ${validCount}枚 ／ 読込不可: ${errCount}枚 ※HEIC等は非対応）。「一括AI判定スタート」を押してください。`,
+        validCount === 0 ? 'error' : 'busy'
+      );
+    } else {
+      setStatus(`${items.length}枚の画像を読み込みました。「一括AI判定スタート」を押してください。`);
+    }
   });
 
   function loadImageFromFile(file) {
@@ -670,6 +724,10 @@
       const img = new Image();
       img.onload = () => {
         URL.revokeObjectURL(url);
+        if (!img.width || !img.height) {
+          reject(new Error('Invalid image dimensions'));
+          return;
+        }
         resolve(img);
       };
       img.onerror = (err) => {
@@ -742,7 +800,6 @@
     const area = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE;
     const floatData = new Float32Array(3 * area);
 
-    // YOLOXは BGR順・0〜255のまま入力
     for (let i = 0; i < area; i++) {
       const p = i << 2;
       floatData[i] = imgData[p + 2];          // B
@@ -816,7 +873,6 @@
       }
     }
 
-    // 信頼度降順でClass-agnostic NMS（同一個体の二重枠を抑制）
     candidates.sort((a, b) => b.score - a.score);
     const kept = [];
     for (let i = 0; i < candidates.length; i++) {
@@ -864,6 +920,14 @@
 
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
+
+        // 事前に読込不可と判明している画像（HEIC等）はスキップ
+        if (item.isError) {
+          updateCardElement(i);
+          progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
+          continue;
+        }
+
         setStatus(`AI判定中... (${i + 1} / ${items.length}枚) : ${item.filename}`, 'busy');
 
         let inputTensor = null;
@@ -895,8 +959,13 @@
           updateCardElement(i);
         } catch (err) {
           console.error('推論失敗:', item.filename, err);
-          item.aiClass = 'none';
-          item.finalClass = 'none';
+          item.isError = true;
+          item.aiClass = 'unsupported';
+          item.finalClass = 'unsupported';
+          item.errorMsg = isHeicFile(item.filename)
+            ? 'HEIC非対応（JPG変換が必要）'
+            : '画像読込・解析エラー';
+          updateCardElement(i);
         } finally {
           if (inputTensor && typeof inputTensor.dispose === 'function') inputTensor.dispose();
           if (results) {
@@ -911,14 +980,15 @@
       }
 
       const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
-      const hitCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person').length;
+      const hitCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person' && x.finalClass !== 'unsupported').length;
       const emptyCount = items.filter(x => x.finalClass === 'none').length;
+      const errCount = items.filter(x => x.finalClass === 'unsupported').length;
+      const errSuffix = errCount > 0 ? ` ／ 読込不可: ${errCount}枚` : '';
 
-      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚`);
+      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚${errSuffix}`);
       updateSummaryAndFilters();
       btnCsv.disabled = false;
 
-      // 同意あり ＆ GAS_URL設定済みなら、裏で安全に条件付きアップロード
       if (isUserAgreed && GAS_URL) {
         uploadSampleImagesToGAS();
       }
@@ -935,19 +1005,19 @@
   }
 
   // ============================================================
-  // 条件付きGAS画像吸い上げ（人除外・上限20枚・直列送信・黒帯なし640px）
+  // 条件付きGAS画像吸い上げ（人・読込不可を除外／上限20枚／直列送信）
   // ============================================================
   async function uploadSampleImagesToGAS() {
-    // 人が映っている画像は完全に除外
     const candidates = items.filter(item =>
       !item.uploaded &&
+      !item.isError &&
       !item.hasPerson &&
       item.finalClass !== 'person' &&
+      item.finalClass !== 'unsupported' &&
       item.finalClass !== 'waiting'
     );
     if (candidates.length === 0) return;
 
-    // 学習価値が高い順（1:信頼度が曖昧な25〜70%の動物 -> 2:その他動物 -> 3:空振り）
     candidates.sort((a, b) => {
       const prio = (x) => {
         if (x.finalClass !== 'none' && x.maxScore >= 0.25 && x.maxScore <= 0.70) return 0;
@@ -958,10 +1028,9 @@
     });
 
     const targets = candidates.slice(0, GAS_MAX_UPLOAD_PER_BATCH);
-    console.log(`GAS学習用サンプル送信開始: ${targets.length}枚（人は自動除外）`);
 
     for (const item of targets) {
-      if (!isUserAgreed || item.hasPerson || item.finalClass === 'person') continue;
+      if (!isUserAgreed || item.isError || item.hasPerson || item.finalClass === 'person') continue;
       try {
         const img = await loadImageFromFile(item.file);
         const base64Jpeg = createCleanUploadImage(img, 640);
@@ -986,10 +1055,8 @@
       }
       await new Promise(r => setTimeout(r, GAS_UPLOAD_INTERVAL_MS));
     }
-    console.log('GAS学習用サンプル送信完了');
   }
 
-  // 黒帯なし・元アスペクト比のまま長辺640px以下へ縮小
   function createCleanUploadImage(img, maxSide) {
     if (!uploadCanvas) uploadCanvas = document.createElement('canvas');
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
@@ -1006,7 +1073,12 @@
   function renderFilterButtons() {
     const counts = getCounts();
     const total = items.length;
-    const wildlifeCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person' && x.finalClass !== 'waiting').length;
+    const wildlifeCount = items.filter(x =>
+      x.finalClass !== 'none' &&
+      x.finalClass !== 'person' &&
+      x.finalClass !== 'unsupported' &&
+      x.finalClass !== 'waiting'
+    ).length;
 
     const defs = [
       { key: 'all', label: `すべて (${total})` },
@@ -1014,6 +1086,9 @@
       ...CLASS_DEFS.map(d => ({ key: d.key, label: `${d.label} (${counts[d.key] || 0})` })),
       { key: 'none', label: `空振り (${counts.none || 0})` }
     ];
+    if ((counts.unsupported || 0) > 0) {
+      defs.push({ key: 'unsupported', label: `⚠️ 読込不可 (${counts.unsupported})` });
+    }
 
     filterBar.innerHTML = '';
     defs.forEach(f => {
@@ -1032,7 +1107,10 @@
   function matchesFilter(item) {
     if (activeFilter === 'all') return true;
     if (activeFilter === 'wildlife') {
-      return item.finalClass !== 'none' && item.finalClass !== 'person' && item.finalClass !== 'waiting';
+      return item.finalClass !== 'none' &&
+        item.finalClass !== 'person' &&
+        item.finalClass !== 'unsupported' &&
+        item.finalClass !== 'waiting';
     }
     return item.finalClass === activeFilter;
   }
@@ -1061,13 +1139,41 @@
     if (!card || !item) return;
 
     const isWaiting = item.finalClass === 'waiting';
-    const def = isWaiting
-      ? { label: '待機中', color: '#616161' }
-      : (CLASS_MAP[item.finalClass] || EMPTY_DEF);
+    const isErr = item.isError || item.finalClass === 'unsupported';
+    const def = isErr
+      ? UNSUPPORTED_DEF
+      : isWaiting
+        ? { label: '待機中', color: '#616161' }
+        : (CLASS_MAP[item.finalClass] || EMPTY_DEF);
 
-    card.className = 'thumb-card' +
-      (isWaiting ? '' : item.finalClass === 'none' ? ' is-empty' : item.finalClass === 'person' ? ' is-person' : ' has-animal');
+    card.className = 'thumb-card' + (
+      isErr ? ' is-error' :
+      isWaiting ? '' :
+      item.finalClass === 'none' ? ' is-empty' :
+      item.finalClass === 'person' ? ' is-person' : ' has-animal'
+    );
     card.style.display = matchesFilter(item) ? 'flex' : 'none';
+
+    if (isErr) {
+      card.innerHTML = `
+        <div class="thumb-img-wrap">
+          <div class="error-placeholder">
+            <span class="err-icon">⚠️</span>
+            ${escapeHtml(item.errorMsg || '読込不可')}
+          </div>
+          <div class="badge-top-left" style="background:${UNSUPPORTED_DEF.color};">${UNSUPPORTED_DEF.label}</div>
+          <div class="badge-top-right">#${idx + 1}</div>
+        </div>
+        <div class="card-body">
+          <div class="filename-text" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+          <div class="detail-text err-text">${escapeHtml(item.errorMsg || '読込不可')}</div>
+          <select class="manual-select" disabled>
+            <option selected>読込不可（判定対象外）</option>
+          </select>
+        </div>
+      `;
+      return;
+    }
 
     const imgSrc = item.annotatedThumbUrl || item.thumbUrl || '';
     const scoreBadge = !isWaiting && item.maxScore > 0 ? `${Math.round(item.maxScore * 100)}%` : `#${idx + 1}`;
@@ -1104,7 +1210,7 @@
 
   function handleManualChange(idx, newKey) {
     const item = items[idx];
-    if (!item) return;
+    if (!item || item.isError) return;
     item.finalClass = newKey;
     item.isManual = (newKey !== item.aiClass);
     if (newKey === 'person') item.hasPerson = true;
@@ -1114,7 +1220,7 @@
 
   async function openPreviewModal(idx) {
     const item = items[idx];
-    if (!item) return;
+    if (!item || item.isError) return;
     document.getElementById('modalTitle').textContent = item.filename;
     document.getElementById('previewModal').style.display = 'block';
 
@@ -1152,7 +1258,7 @@
   // 集計サマリー・グラフ描画
   // ============================================================
   function getCounts() {
-    const counts = { none: 0 };
+    const counts = { none: 0, unsupported: 0 };
     CLASS_DEFS.forEach(d => { counts[d.key] = 0; });
     items.forEach(item => {
       if (counts[item.finalClass] !== undefined) counts[item.finalClass]++;
@@ -1166,9 +1272,14 @@
     const summaryPanel = document.getElementById('summaryPanel');
     summaryPanel.style.display = 'block';
 
+    const displayDefs = [...CLASS_DEFS, EMPTY_DEF];
+    if ((counts.unsupported || 0) > 0) {
+      displayDefs.push(UNSUPPORTED_DEF);
+    }
+
     const chips = document.getElementById('statsChips');
     chips.innerHTML = '';
-    [...CLASS_DEFS, EMPTY_DEF].forEach(d => {
+    displayDefs.forEach(d => {
       const c = counts[d.key] || 0;
       const el = document.createElement('span');
       el.className = 'stat-chip';
@@ -1181,9 +1292,9 @@
     chartWrap.style.display = 'block';
     if (chartInstance) chartInstance.destroy();
 
-    const labels = [...CLASS_DEFS, EMPTY_DEF].map(d => d.label);
-    const values = [...CLASS_DEFS, EMPTY_DEF].map(d => counts[d.key] || 0);
-    const colors = [...CLASS_DEFS, EMPTY_DEF].map(d => d.color);
+    const labels = displayDefs.map(d => d.label);
+    const values = displayDefs.map(d => counts[d.key] || 0);
+    const colors = displayDefs.map(d => d.color);
 
     const ctx = document.getElementById('summaryChart').getContext('2d');
     chartInstance = new Chart(ctx, {
@@ -1218,7 +1329,9 @@
       const finalLabel = (CLASS_MAP[item.finalClass] || EMPTY_DEF).label;
       const aiLabel = (CLASS_MAP[item.aiClass] || EMPTY_DEF).label;
       const maxPct = item.maxScore > 0 ? (item.maxScore * 100).toFixed(1) : '0.0';
-      const detail = item.detections.map(d => `${d.label}:${Math.round(d.score * 100)}%`).join(' / ');
+      const detail = item.isError
+        ? (item.errorMsg || '読込不可')
+        : item.detections.map(d => `${d.label}:${Math.round(d.score * 100)}%`).join(' / ');
       const manualStr = item.isManual ? 'あり' : 'なし';
       csv += `"${item.filename.replace(/"/g, '""')}",${finalLabel},${aiLabel},${maxPct},${item.detections.length},"${detail}",${manualStr}\n`;
     });
