@@ -1,0 +1,1256 @@
+<!DOCTYPE html>
+<html lang="ja">
+<head>
+  <meta charset="UTF-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1.0">
+  <title>害獣判定</title>
+
+  <!-- GA4 -->
+  <script async src="https://www.googletagmanager.com/gtag/js?id=G-WXBP6CPKLP"></script>
+  <script>
+    window.dataLayer = window.dataLayer || [];
+    function gtag(){dataLayer.push(arguments);}
+    gtag('js', new Date());
+    gtag('config', 'G-WXBP6CPKLP');
+  </script>
+
+  <!-- ONNX Runtime Web (WASM版 / MITライセンス) -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.wasm.min.js"></script>
+  <!-- Chart.js (グラフ描画) -->
+  <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+
+  <style>
+    :root {
+      --primary: #2e7d32;
+      --primary-dark: #1b5e20;
+      --bg: #f4f6f4;
+      --card-bg: #ffffff;
+      --border: #dce2dc;
+      --text: #263238;
+    }
+    * { box-sizing: border-box; }
+    body {
+      font-family: -apple-system, BlinkMacSystemFont, "Segoe UI", Roboto, "Hiragino Kaku Gothic ProN", sans-serif;
+      background-color: var(--bg);
+      color: var(--text);
+      margin: 0;
+      padding: 14px;
+      padding-bottom: 50px;
+    }
+    .container {
+      max-width: 1100px;
+      margin: 0 auto;
+      display: flex;
+      flex-direction: column;
+      gap: 16px;
+    }
+    .panel {
+      background: var(--card-bg);
+      padding: 18px;
+      border-radius: 12px;
+      box-shadow: 0 2px 8px rgba(0, 0, 0, 0.06);
+      border: 1px solid var(--border);
+    }
+    .header-row {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+      border-bottom: 2px solid var(--primary);
+      padding-bottom: 10px;
+      margin-bottom: 14px;
+    }
+    h1 {
+      margin: 0;
+      font-size: 1.35rem;
+      color: var(--primary-dark);
+    }
+    .ver-badge {
+      font-size: 0.78rem;
+      background: #e8f5e9;
+      color: var(--primary-dark);
+      padding: 3px 8px;
+      border-radius: 12px;
+      font-weight: bold;
+      vertical-align: middle;
+      margin-left: 6px;
+    }
+    .consent-pill {
+      font-size: 0.8rem;
+      padding: 5px 10px;
+      border-radius: 20px;
+      background: #eceff1;
+      color: #455a64;
+      cursor: pointer;
+      border: 1px solid #cfd8dc;
+      user-select: none;
+    }
+    .consent-pill.agreed {
+      background: #e8f5e9;
+      color: #1b5e20;
+      border-color: #a5d6a7;
+      font-weight: bold;
+    }
+
+    .controls-grid {
+      display: grid;
+      grid-template-columns: repeat(auto-fit, minmax(220px, 1fr));
+      gap: 12px;
+      margin-bottom: 14px;
+    }
+    .control-box {
+      background: #f9fbf9;
+      border: 1px solid var(--border);
+      border-radius: 8px;
+      padding: 10px 12px;
+    }
+    .control-box label {
+      display: block;
+      font-size: 0.85rem;
+      font-weight: bold;
+      margin-bottom: 6px;
+      color: #37474f;
+    }
+    select, input[type="file"] {
+      width: 100%;
+      padding: 8px;
+      border: 1px solid #b0bec5;
+      border-radius: 6px;
+      background: #fff;
+      font-size: 0.92rem;
+    }
+
+    .action-row {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .btn {
+      flex: 1;
+      min-width: 160px;
+      padding: 12px 16px;
+      border: none;
+      border-radius: 8px;
+      font-size: 0.98rem;
+      font-weight: bold;
+      color: #fff;
+      cursor: pointer;
+      transition: opacity 0.2s;
+      text-align: center;
+    }
+    .btn:hover:not(:disabled) { opacity: 0.9; }
+    .btn:disabled { background: #bdbdbd !important; cursor: not-allowed; }
+    .btn-teal { background: #00897b; }
+    .btn-green { background: #2e7d32; }
+    .btn-orange { background: #ef6c00; }
+    .btn-gray { background: #607d8b; }
+
+    .status-bar {
+      margin-top: 12px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      background: #e8f5e9;
+      color: #1b5e20;
+      font-weight: bold;
+      font-size: 0.92rem;
+      line-height: 1.45;
+    }
+    .status-bar.busy { background: #fff3e0; color: #e65100; }
+    .status-bar.error { background: #ffebee; color: #c62828; }
+
+    .progress-track {
+      width: 100%;
+      height: 8px;
+      background: #e0e0e0;
+      border-radius: 4px;
+      overflow: hidden;
+      margin-top: 8px;
+      display: none;
+    }
+    .progress-fill {
+      height: 100%;
+      width: 0%;
+      background: var(--primary);
+      transition: width 0.15s linear;
+    }
+
+    /* ダッシュボード */
+    .stats-chips {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 8px;
+      margin-bottom: 14px;
+    }
+    .stat-chip {
+      padding: 6px 12px;
+      border-radius: 20px;
+      font-size: 0.86rem;
+      font-weight: bold;
+      color: #fff;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+    }
+    .chart-wrap {
+      width: 100%;
+      height: 220px;
+      position: relative;
+      display: none;
+    }
+
+    /* フィルターバー */
+    .filter-bar {
+      display: flex;
+      flex-wrap: wrap;
+      gap: 6px;
+      margin-bottom: 14px;
+    }
+    .filter-btn {
+      padding: 6px 12px;
+      border: 1px solid #b0bec5;
+      border-radius: 20px;
+      background: #fff;
+      color: #37474f;
+      font-size: 0.84rem;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    .filter-btn.active {
+      background: var(--primary);
+      color: #fff;
+      border-color: var(--primary);
+    }
+
+    /* ギャラリー */
+    .gallery {
+      display: grid;
+      grid-template-columns: repeat(auto-fill, minmax(200px, 1fr));
+      gap: 12px;
+    }
+    .thumb-card {
+      border: 2px solid #e0e0e0;
+      border-radius: 10px;
+      overflow: hidden;
+      background: #fff;
+      display: flex;
+      flex-direction: column;
+      transition: border-color 0.2s;
+    }
+    .thumb-card.has-animal { border-color: #66bb6a; }
+    .thumb-card.is-person { border-color: #42a5f5; }
+    .thumb-card.is-empty { border-color: #cfd8dc; opacity: 0.82; }
+
+    .thumb-img-wrap {
+      position: relative;
+      background: #111;
+      aspect-ratio: 4 / 3;
+      cursor: zoom-in;
+      overflow: hidden;
+    }
+    .thumb-img-wrap img {
+      width: 100%;
+      height: 100%;
+      object-fit: contain;
+      display: block;
+    }
+    .badge-top-left {
+      position: absolute;
+      top: 6px;
+      left: 6px;
+      padding: 3px 8px;
+      border-radius: 4px;
+      font-size: 0.78rem;
+      font-weight: bold;
+      color: #fff;
+      box-shadow: 0 1px 3px rgba(0,0,0,0.4);
+    }
+    .badge-top-right {
+      position: absolute;
+      top: 6px;
+      right: 6px;
+      padding: 2px 6px;
+      border-radius: 4px;
+      font-size: 0.72rem;
+      font-weight: bold;
+      color: #fff;
+      background: rgba(0,0,0,0.65);
+    }
+    .card-body {
+      padding: 8px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      font-size: 0.8rem;
+    }
+    .filename-text {
+      color: #455a64;
+      white-space: nowrap;
+      overflow: hidden;
+      text-overflow: ellipsis;
+      font-weight: bold;
+    }
+    .detail-text {
+      color: #607d8b;
+      font-size: 0.75rem;
+      min-height: 1.1em;
+    }
+    .manual-select {
+      padding: 5px 6px;
+      font-size: 0.8rem;
+      border-radius: 5px;
+      border: 1px solid #cfd8dc;
+      background: #fafafa;
+    }
+    .manual-tag {
+      color: #d84315;
+      font-weight: bold;
+      font-size: 0.72rem;
+    }
+
+    /* 拡大モーダル */
+    .modal {
+      display: none;
+      position: fixed;
+      inset: 0;
+      background: rgba(0,0,0,0.72);
+      z-index: 1000;
+      padding: 16px;
+      overflow-y: auto;
+    }
+    .modal-inner {
+      max-width: 860px;
+      margin: 20px auto;
+      background: #fff;
+      border-radius: 12px;
+      padding: 16px;
+    }
+    .modal-header {
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      margin-bottom: 10px;
+    }
+    .modal-close {
+      background: #546e7a;
+      color: #fff;
+      border: none;
+      padding: 6px 14px;
+      border-radius: 6px;
+      font-weight: bold;
+      cursor: pointer;
+    }
+    #modalCanvas {
+      width: 100%;
+      height: auto;
+      display: block;
+      background: #000;
+      border-radius: 8px;
+    }
+    .modal-info {
+      margin-top: 10px;
+      font-size: 0.88rem;
+      color: #37474f;
+      line-height: 1.5;
+    }
+
+    .footer-note {
+      text-align: center;
+      font-size: 0.75rem;
+      color: #78909c;
+      margin-top: 6px;
+      line-height: 1.6;
+    }
+  </style>
+</head>
+<body>
+
+<div class="container">
+  <!-- 操作パネル -->
+  <div class="panel">
+    <div class="header-row">
+      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.1</span></h1>
+      <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
+        📡 画像提供: 未設定
+      </button>
+    </div>
+
+    <div class="controls-grid">
+      <div class="control-box">
+        <label for="imageInput">1. トレイルカメラ写真を選択（複数可）</label>
+        <input type="file" id="imageInput" accept="image/*" multiple>
+      </div>
+      <div class="control-box">
+        <label for="thresholdSelect">2. AI検出感度（信頼度しきい値）</label>
+        <select id="thresholdSelect">
+          <option value="0.15">甘め・見逃し防止 (15%以上)</option>
+          <option value="0.25" selected>標準バランス (25%以上)</option>
+          <option value="0.40">厳しめ・誤検知抑制 (40%以上)</option>
+          <option value="0.55">確実なもののみ (55%以上)</option>
+        </select>
+      </div>
+    </div>
+
+    <div class="action-row">
+      <button id="btnLoadModel" class="btn btn-teal" onclick="handleLoadModelClick()">📥 モデル事前読込</button>
+      <button id="btnRun" class="btn btn-green" onclick="runBatchDetection()" disabled>⚡ 一括AI判定スタート</button>
+      <button id="btnCsv" class="btn btn-orange" onclick="exportCSV()" disabled>📄 CSV出力</button>
+      <button id="btnReset" class="btn btn-gray" onclick="resetAll()">🗑️ クリア</button>
+    </div>
+
+    <div id="statusBar" class="status-bar">
+      複数枚の画像を選択し、「一括AI判定スタート」を押してください（端末内処理・通信費ゼロ）。
+    </div>
+    <div id="progressTrack" class="progress-track">
+      <div id="progressFill" class="progress-fill"></div>
+    </div>
+  </div>
+
+  <!-- 集計パネル -->
+  <div class="panel" id="summaryPanel" style="display:none;">
+    <h2 style="margin:0 0 10px; font-size:1.05rem; color:#1b5e20;">📊 判定集計サマリー</h2>
+    <div id="statsChips" class="stats-chips"></div>
+    <div id="chartWrap" class="chart-wrap">
+      <canvas id="summaryChart"></canvas>
+    </div>
+  </div>
+
+  <!-- ギャラリーパネル -->
+  <div class="panel">
+    <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
+      <h2 style="margin:0; font-size:1.05rem; color:#1b5e20;">🖼️ 判定結果ギャラリー</h2>
+      <span style="font-size:0.8rem; color:#607d8b;">画像タップで拡大 ／ プルダウンで手動修正可</span>
+    </div>
+    <div id="filterBar" class="filter-bar"></div>
+    <div id="gallery" class="gallery"></div>
+  </div>
+
+  <div class="footer-note">
+    ONNX Runtime Web (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
+    ※ 判定処理はすべてお使いのブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
+  </div>
+</div>
+
+<!-- 拡大プレビューモーダル -->
+<div id="previewModal" class="modal" onclick="if(event.target === this) closePreviewModal()">
+  <div class="modal-inner">
+    <div class="modal-header">
+      <strong id="modalTitle" style="font-size:1rem; word-break:break-all;"></strong>
+      <button class="modal-close" onclick="closePreviewModal()">✕ 閉じる</button>
+    </div>
+    <canvas id="modalCanvas"></canvas>
+    <div id="modalInfo" class="modal-info"></div>
+  </div>
+</div>
+
+<script>
+  // ============================================================
+  // 設定エリア（ここだけ環境に合わせて調整可能）
+  // ============================================================
+  const ONNX_MODEL_PARTS = [
+    './yolox_s_wildlife.onnx.part1',
+    './yolox_s_wildlife.onnx.part2'
+  ];
+  const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
+  const MODEL_INPUT_SIZE = 640;
+  const IOU_THRESHOLD = 0.50;
+  const MAX_DETECTIONS_PER_IMG = 30;
+
+  // Google Apps Script WebアプリURL（未設定 "" の場合は一切外部送信しません）
+  const GAS_URL = "";
+  const GAS_MAX_UPLOAD_PER_BATCH = 20;   // 1回の判定で吸い上げる最大枚数
+  const GAS_UPLOAD_INTERVAL_MS = 1200;    // 連続送信間隔（ミリ秒）
+
+  // wildlife_classes.json の順 (0〜6) に完全一致
+  const CLASS_DEFS = [
+    { key: 'bear',   label: 'クマ',     color: '#4e342e' },
+    { key: 'boar',   label: 'イノシシ', color: '#8d4e1f' },
+    { key: 'deer',   label: 'シカ',     color: '#e65100' },
+    { key: 'monkey', label: 'サル',     color: '#d48806' },
+    { key: 'other',  label: 'その他',   color: '#00897b' },
+    { key: 'person', label: '人',       color: '#1565c0' },
+    { key: 'serow',  label: 'カモシカ', color: '#7b1fa2' }
+  ];
+  const EMPTY_DEF = { key: 'none', label: '空振り', color: '#78909c' };
+
+  const CLASS_MAP = {};
+  CLASS_DEFS.forEach(d => { CLASS_MAP[d.key] = d; });
+  CLASS_MAP[EMPTY_DEF.key] = EMPTY_DEF;
+  // ============================================================
+
+  let ortSession = null;
+  let prepCanvas = null;
+  let thumbCanvas = null;
+  let uploadCanvas = null;
+
+  let items = [];           // 読み込んだ各画像の状態・判定結果
+  let isProcessing = false;
+  let activeFilter = 'all'; // 'all' | 'wildlife' | 'none' | 各class key
+  let chartInstance = null;
+  let isUserAgreed = false;
+
+  const statusBar = document.getElementById('statusBar');
+  const progressTrack = document.getElementById('progressTrack');
+  const progressFill = document.getElementById('progressFill');
+  const gallery = document.getElementById('gallery');
+  const filterBar = document.getElementById('filterBar');
+  const btnRun = document.getElementById('btnRun');
+  const btnCsv = document.getElementById('btnCsv');
+  const btnLoadModel = document.getElementById('btnLoadModel');
+
+  // 起動時処理
+  window.addEventListener('DOMContentLoaded', () => {
+    renderFilterButtons();
+    initConsent();
+  });
+
+  function initConsent() {
+    const btn = document.getElementById('consentToggleBtn');
+    if (!GAS_URL) {
+      isUserAgreed = false;
+      btn.textContent = '🔒 完全ローカル動作';
+      btn.classList.remove('agreed');
+      btn.disabled = true;
+      btn.style.cursor = 'default';
+      return;
+    }
+    const ok = confirm(
+      "【AI精度向上のご協力のお願い】\n" +
+      "今後のモデル改善のため、判定した動物写真の一部（縮小画像・最大20枚）を匿名で開発者の学習データとして提供することに同意いただけますか？\n\n" +
+      "※「人」が検知された画像は自動除外されます。\n" +
+      "※[キャンセル]を選んだ場合、画像は一切送信されず端末内判定のみ行います。"
+    );
+    isUserAgreed = ok;
+    updateConsentPill();
+  }
+
+  function toggleConsent() {
+    if (!GAS_URL) return;
+    isUserAgreed = !isUserAgreed;
+    updateConsentPill();
+  }
+
+  function updateConsentPill() {
+    const btn = document.getElementById('consentToggleBtn');
+    if (isUserAgreed) {
+      btn.textContent = '📡 画像提供: 同意あり（人は自動除外）';
+      btn.classList.add('agreed');
+    } else {
+      btn.textContent = '🔒 画像提供: OFF（完全ローカル）';
+      btn.classList.remove('agreed');
+    }
+  }
+
+  function setStatus(msg, type = 'normal') {
+    statusBar.textContent = msg;
+    statusBar.className = 'status-bar' + (type === 'busy' ? ' busy' : type === 'error' ? ' error' : '');
+  }
+
+  // ============================================================
+  // ONNXモデル結合・読み込み
+  // ============================================================
+  async function fetchAndMergeModelParts(urls) {
+    const buffers = await Promise.all(urls.map(async (url) => {
+      const res = await fetch(url);
+      if (!res.ok) {
+        throw new Error(`モデルファイル (${url}) が見つかりません (HTTP ${res.status})`);
+      }
+      return await res.arrayBuffer();
+    }));
+    const totalLen = buffers.reduce((sum, b) => sum + b.byteLength, 0);
+    const merged = new Uint8Array(totalLen);
+    let offset = 0;
+    for (const buf of buffers) {
+      merged.set(new Uint8Array(buf), offset);
+      offset += buf.byteLength;
+    }
+    return merged;
+  }
+
+  async function ensureOnnxSession() {
+    if (ortSession) return ortSession;
+    if (typeof ort === 'undefined') {
+      throw new Error("ONNX Runtime Webが読み込まれていません。オンライン環境で再読み込みしてください。");
+    }
+    ort.env.wasm.wasmPaths = ORT_WASM_CDN;
+    ort.env.wasm.numThreads = 1;
+    ort.env.wasm.simd = true;
+
+    const modelBytes = await fetchAndMergeModelParts(ONNX_MODEL_PARTS);
+    ortSession = await ort.InferenceSession.create(modelBytes, {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all'
+    });
+    btnLoadModel.textContent = '✅ モデル準備完了';
+    btnLoadModel.disabled = true;
+    return ortSession;
+  }
+
+  async function handleLoadModelClick() {
+    btnLoadModel.disabled = true;
+    btnLoadModel.textContent = '⏳ 結合・読込中...';
+    setStatus('分割モデル (part1 / part2) を結合して読み込んでいます...', 'busy');
+    try {
+      const t0 = performance.now();
+      await ensureOnnxSession();
+      const sec = ((performance.now() - t0) / 1000).toFixed(2);
+      setStatus(`YOLOX-S 害獣判定モデルの準備が完了しました（${sec}秒）。`);
+    } catch (err) {
+      console.error(err);
+      setStatus('モデル読込エラー: ' + err.message, 'error');
+      btnLoadModel.disabled = false;
+      btnLoadModel.textContent = '📥 モデル事前読込';
+    }
+  }
+
+  // ============================================================
+  // 画像選択（メモリ節約のため軽量サムネイルのみ生成）
+  // ============================================================
+  document.getElementById('imageInput').addEventListener('change', async (e) => {
+    if (isProcessing) return;
+    const files = Array.from(e.target.files || []);
+    if (files.length === 0) return;
+
+    // ファイル名順（トレイルカメラの連番順）にソート
+    files.sort((a, b) => a.name.localeCompare(b.name, 'ja', { numeric: true }));
+
+    items = files.map((file, idx) => ({
+      id: idx,
+      file,
+      filename: file.name,
+      origW: 0,
+      origH: 0,
+      thumbUrl: '',
+      annotatedThumbUrl: '',
+      detections: [],      // [{x1,y1,x2,y2,score,classKey,label,color}]
+      aiClass: 'waiting',  // 'waiting' | 'none' | class key
+      finalClass: 'waiting',
+      maxScore: 0,
+      hasPerson: false,
+      isManual: false,
+      uploaded: false
+    }));
+
+    activeFilter = 'all';
+    document.getElementById('summaryPanel').style.display = 'none';
+    btnCsv.disabled = true;
+    btnRun.disabled = true;
+
+    setStatus(`${files.length}枚の画像を読み込み中（軽量サムネイル生成）...`, 'busy');
+    progressTrack.style.display = 'block';
+    progressFill.style.width = '0%';
+
+    // 初期カード枠だけ描画してから軽量サムネイルを順次生成
+    renderGallery();
+
+    for (let i = 0; i < items.length; i++) {
+      try {
+        const img = await loadImageFromFile(items[i].file);
+        items[i].origW = img.width;
+        items[i].origH = img.height;
+        items[i].thumbUrl = createThumbDataUrl(img, 360, []);
+        updateCardElement(i);
+      } catch (err) {
+        console.warn('画像読込スキップ:', items[i].filename, err);
+      }
+      if (i % 5 === 0 || i === items.length - 1) {
+        progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
+        await yieldUI();
+      }
+    }
+
+    progressTrack.style.display = 'none';
+    btnRun.disabled = false;
+    setStatus(`${items.length}枚の画像を読み込みました。「一括AI判定スタート」を押してください。`);
+  });
+
+  function loadImageFromFile(file) {
+    return new Promise((resolve, reject) => {
+      const url = URL.createObjectURL(file);
+      const img = new Image();
+      img.onload = () => {
+        URL.revokeObjectURL(url);
+        resolve(img);
+      };
+      img.onerror = (err) => {
+        URL.revokeObjectURL(url);
+        reject(err);
+      };
+      img.src = url;
+    });
+  }
+
+  function createThumbDataUrl(img, maxSide, detections) {
+    if (!thumbCanvas) thumbCanvas = document.createElement('canvas');
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    const w = Math.max(1, Math.round(img.width * scale));
+    const h = Math.max(1, Math.round(img.height * scale));
+    thumbCanvas.width = w;
+    thumbCanvas.height = h;
+    const ctx = thumbCanvas.getContext('2d');
+    ctx.drawImage(img, 0, 0, w, h);
+
+    if (detections && detections.length > 0) {
+      drawDetectionsOnContext(ctx, detections, scale, scale, Math.max(1.5, w / 160), 11);
+    }
+    return thumbCanvas.toDataURL('image/jpeg', 0.78);
+  }
+
+  function drawDetectionsOnContext(ctx, detections, sx, sy, lineWidth, fontSize) {
+    ctx.lineWidth = lineWidth;
+    ctx.font = `bold ${fontSize}px sans-serif`;
+    detections.forEach(d => {
+      const x = d.x1 * sx;
+      const y = d.y1 * sy;
+      const bw = (d.x2 - d.x1) * sx;
+      const bh = (d.y2 - d.y1) * sy;
+
+      ctx.strokeStyle = d.color;
+      ctx.strokeRect(x, y, bw, bh);
+
+      const text = `${d.label} ${Math.round(d.score * 100)}%`;
+      const tw = ctx.measureText(text).width + 8;
+      const th = fontSize + 6;
+      const ty = y - th >= 0 ? y - th : y;
+
+      ctx.fillStyle = d.color;
+      ctx.fillRect(x, ty, tw, th);
+      ctx.fillStyle = '#ffffff';
+      ctx.fillText(text, x + 4, ty + fontSize + 1);
+    });
+  }
+
+  function yieldUI() {
+    return new Promise(r => setTimeout(r, 0));
+  }
+
+  // ============================================================
+  // YOLOX-S 前処理・後処理（Stretch 640x640 / BGR 0-255 / 7クラス）
+  // ============================================================
+  function preprocessImageToTensor(img) {
+    if (!prepCanvas) {
+      prepCanvas = document.createElement('canvas');
+      prepCanvas.width = MODEL_INPUT_SIZE;
+      prepCanvas.height = MODEL_INPUT_SIZE;
+    }
+    const pctx = prepCanvas.getContext('2d', { willReadFrequently: true });
+    pctx.imageSmoothingEnabled = true;
+    pctx.imageSmoothingQuality = 'high';
+    pctx.drawImage(img, 0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE);
+
+    const imgData = pctx.getImageData(0, 0, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE).data;
+    const area = MODEL_INPUT_SIZE * MODEL_INPUT_SIZE;
+    const floatData = new Float32Array(3 * area);
+
+    // YOLOXは BGR順・0〜255のまま入力
+    for (let i = 0; i < area; i++) {
+      const p = i << 2;
+      floatData[i] = imgData[p + 2];          // B
+      floatData[area + i] = imgData[p + 1];   // G
+      floatData[2 * area + i] = imgData[p];   // R
+    }
+    return new ort.Tensor('float32', floatData, [1, 3, MODEL_INPUT_SIZE, MODEL_INPUT_SIZE]);
+  }
+
+  function calcIoU(a, b) {
+    const ix1 = Math.max(a.x1, b.x1);
+    const iy1 = Math.max(a.y1, b.y1);
+    const ix2 = Math.min(a.x2, b.x2);
+    const iy2 = Math.min(a.y2, b.y2);
+    const iw = Math.max(0, ix2 - ix1);
+    const ih = Math.max(0, iy2 - iy1);
+    const inter = iw * ih;
+    if (inter <= 0) return 0;
+    const areaA = (a.x2 - a.x1) * (a.y2 - a.y1);
+    const areaB = (b.x2 - b.x1) * (b.y2 - b.y1);
+    return inter / (areaA + areaB - inter + 1e-6);
+  }
+
+  function postprocessYoloxMultiClass(outputTensor, imgW, imgH, confThreshold) {
+    const data = outputTensor.data;
+    const dims = outputTensor.dims; // [1, 8400, 12]
+    const numAnchors = dims[1];
+    const numProps = dims[2];
+    const numClasses = numProps - 5;
+
+    const scaleX = imgW / MODEL_INPUT_SIZE;
+    const scaleY = imgH / MODEL_INPUT_SIZE;
+
+    const candidates = [];
+    for (let i = 0; i < numAnchors; i++) {
+      const off = i * numProps;
+      const objConf = data[off + 4];
+      if (objConf < confThreshold) continue;
+
+      let bestClsIdx = 0;
+      let bestClsConf = 0;
+      for (let c = 0; c < numClasses; c++) {
+        const sc = data[off + 5 + c];
+        if (sc > bestClsConf) {
+          bestClsConf = sc;
+          bestClsIdx = c;
+        }
+      }
+      const score = objConf * bestClsConf;
+      if (score < confThreshold) continue;
+
+      const cx = data[off];
+      const cy = data[off + 1];
+      const bw = data[off + 2];
+      const bh = data[off + 3];
+
+      const x1 = Math.max(0, (cx - bw / 2) * scaleX);
+      const y1 = Math.max(0, (cy - bh / 2) * scaleY);
+      const x2 = Math.min(imgW, (cx + bw / 2) * scaleX);
+      const y2 = Math.min(imgH, (cy + bh / 2) * scaleY);
+
+      if ((x2 - x1) > 4 && (y2 - y1) > 4) {
+        const clsDef = CLASS_DEFS[bestClsIdx] || { key: 'other', label: 'その他', color: '#00897b' };
+        candidates.push({
+          x1, y1, x2, y2, score,
+          classIdx: bestClsIdx,
+          classKey: clsDef.key,
+          label: clsDef.label,
+          color: clsDef.color
+        });
+      }
+    }
+
+    // 信頼度降順でClass-agnostic NMS（同一個体の二重枠を抑制）
+    candidates.sort((a, b) => b.score - a.score);
+    const kept = [];
+    for (let i = 0; i < candidates.length; i++) {
+      const curr = candidates[i];
+      let suppressed = false;
+      for (let j = 0; j < kept.length; j++) {
+        if (calcIoU(curr, kept[j]) > IOU_THRESHOLD) {
+          suppressed = true;
+          break;
+        }
+      }
+      if (!suppressed) {
+        kept.push(curr);
+        if (kept.length >= MAX_DETECTIONS_PER_IMG) break;
+      }
+    }
+    return kept;
+  }
+
+  // ============================================================
+  // 複数枚 一括直列AI判定ループ
+  // ============================================================
+  async function runBatchDetection() {
+    if (items.length === 0 || isProcessing) return;
+
+    isProcessing = true;
+    btnRun.disabled = true;
+    btnCsv.disabled = true;
+    document.getElementById('imageInput').disabled = true;
+
+    const confThreshold = parseFloat(document.getElementById('thresholdSelect').value) || 0.25;
+
+    try {
+      if (!ortSession) {
+        setStatus('YOLOX-Sモデルを結合・読み込み中...', 'busy');
+        await ensureOnnxSession();
+      }
+
+      const inputName = ortSession.inputNames[0] || 'images';
+      const outputName = ortSession.outputNames[0] || 'output';
+
+      progressTrack.style.display = 'block';
+      progressFill.style.width = '0%';
+      const tStart = performance.now();
+
+      for (let i = 0; i < items.length; i++) {
+        const item = items[i];
+        setStatus(`AI判定中... (${i + 1} / ${items.length}枚) : ${item.filename}`, 'busy');
+
+        let inputTensor = null;
+        let results = null;
+        try {
+          const img = await loadImageFromFile(item.file);
+          item.origW = img.width;
+          item.origH = img.height;
+
+          inputTensor = preprocessImageToTensor(img);
+          results = await ortSession.run({ [inputName]: inputTensor });
+          const outputTensor = results[outputName];
+
+          const dets = postprocessYoloxMultiClass(outputTensor, img.width, img.height, confThreshold);
+          item.detections = dets;
+          item.hasPerson = dets.some(d => d.classKey === 'person');
+
+          if (dets.length > 0) {
+            item.aiClass = dets[0].classKey;
+            item.maxScore = dets[0].score;
+          } else {
+            item.aiClass = 'none';
+            item.maxScore = 0;
+          }
+          item.finalClass = item.aiClass;
+          item.isManual = false;
+          item.annotatedThumbUrl = createThumbDataUrl(img, 360, dets);
+
+          updateCardElement(i);
+        } catch (err) {
+          console.error('推論失敗:', item.filename, err);
+          item.aiClass = 'none';
+          item.finalClass = 'none';
+        } finally {
+          if (inputTensor && typeof inputTensor.dispose === 'function') inputTensor.dispose();
+          if (results) {
+            Object.values(results).forEach(t => {
+              if (t && typeof t.dispose === 'function') t.dispose();
+            });
+          }
+        }
+
+        progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
+        await yieldUI();
+      }
+
+      const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
+      const hitCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person').length;
+      const emptyCount = items.filter(x => x.finalClass === 'none').length;
+
+      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚`);
+      updateSummaryAndFilters();
+      btnCsv.disabled = false;
+
+      // 同意あり ＆ GAS_URL設定済みなら、裏で安全に条件付きアップロード
+      if (isUserAgreed && GAS_URL) {
+        uploadSampleImagesToGAS();
+      }
+
+    } catch (err) {
+      console.error(err);
+      setStatus('エラー: ' + err.message, 'error');
+    } finally {
+      progressTrack.style.display = 'none';
+      isProcessing = false;
+      btnRun.disabled = false;
+      document.getElementById('imageInput').disabled = false;
+    }
+  }
+
+  // ============================================================
+  // 条件付きGAS画像吸い上げ（人除外・上限20枚・直列送信・黒帯なし640px）
+  // ============================================================
+  async function uploadSampleImagesToGAS() {
+    // 人が映っている画像は完全に除外
+    const candidates = items.filter(item =>
+      !item.uploaded &&
+      !item.hasPerson &&
+      item.finalClass !== 'person' &&
+      item.finalClass !== 'waiting'
+    );
+    if (candidates.length === 0) return;
+
+    // 学習価値が高い順（1:信頼度が曖昧な25〜70%の動物 -> 2:その他動物 -> 3:空振り）
+    candidates.sort((a, b) => {
+      const prio = (x) => {
+        if (x.finalClass !== 'none' && x.maxScore >= 0.25 && x.maxScore <= 0.70) return 0;
+        if (x.finalClass !== 'none') return 1;
+        return 2;
+      };
+      return prio(a) - prio(b);
+    });
+
+    const targets = candidates.slice(0, GAS_MAX_UPLOAD_PER_BATCH);
+    console.log(`GAS学習用サンプル送信開始: ${targets.length}枚（人は自動除外）`);
+
+    for (const item of targets) {
+      if (!isUserAgreed || item.hasPerson || item.finalClass === 'person') continue;
+      try {
+        const img = await loadImageFromFile(item.file);
+        const base64Jpeg = createCleanUploadImage(img, 640);
+        fetch(GAS_URL, {
+          method: 'POST',
+          mode: 'no-cors',
+          body: JSON.stringify({
+            image: base64Jpeg,
+            filename: item.filename,
+            aiClass: item.aiClass,
+            finalClass: item.finalClass,
+            maxScore: (item.maxScore * 100).toFixed(1),
+            detections: item.detections.map(d => ({
+              label: d.classKey,
+              score: Number(d.score.toFixed(3))
+            }))
+          })
+        });
+        item.uploaded = true;
+      } catch (e) {
+        console.warn('GAS送信スキップ:', e);
+      }
+      await new Promise(r => setTimeout(r, GAS_UPLOAD_INTERVAL_MS));
+    }
+    console.log('GAS学習用サンプル送信完了');
+  }
+
+  // 黒帯なし・元アスペクト比のまま長辺640px以下へ縮小
+  function createCleanUploadImage(img, maxSide) {
+    if (!uploadCanvas) uploadCanvas = document.createElement('canvas');
+    const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
+    uploadCanvas.width = Math.max(1, Math.round(img.width * scale));
+    uploadCanvas.height = Math.max(1, Math.round(img.height * scale));
+    const uctx = uploadCanvas.getContext('2d');
+    uctx.drawImage(img, 0, 0, uploadCanvas.width, uploadCanvas.height);
+    return uploadCanvas.toDataURL('image/jpeg', 0.75);
+  }
+
+  // ============================================================
+  // UI描画・フィルター・手動修正・拡大モーダル
+  // ============================================================
+  function renderFilterButtons() {
+    const counts = getCounts();
+    const total = items.length;
+    const wildlifeCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person' && x.finalClass !== 'waiting').length;
+
+    const defs = [
+      { key: 'all', label: `すべて (${total})` },
+      { key: 'wildlife', label: `🐾 獣あり (${wildlifeCount})` },
+      ...CLASS_DEFS.map(d => ({ key: d.key, label: `${d.label} (${counts[d.key] || 0})` })),
+      { key: 'none', label: `空振り (${counts.none || 0})` }
+    ];
+
+    filterBar.innerHTML = '';
+    defs.forEach(f => {
+      const b = document.createElement('button');
+      b.className = 'filter-btn' + (activeFilter === f.key ? ' active' : '');
+      b.textContent = f.label;
+      b.onclick = () => {
+        activeFilter = f.key;
+        renderFilterButtons();
+        applyFilterVisibility();
+      };
+      filterBar.appendChild(b);
+    });
+  }
+
+  function matchesFilter(item) {
+    if (activeFilter === 'all') return true;
+    if (activeFilter === 'wildlife') {
+      return item.finalClass !== 'none' && item.finalClass !== 'person' && item.finalClass !== 'waiting';
+    }
+    return item.finalClass === activeFilter;
+  }
+
+  function applyFilterVisibility() {
+    items.forEach((item, idx) => {
+      const el = document.getElementById(`card-${idx}`);
+      if (el) el.style.display = matchesFilter(item) ? 'flex' : 'none';
+    });
+  }
+
+  function renderGallery() {
+    gallery.innerHTML = '';
+    items.forEach((item, idx) => {
+      const card = document.createElement('div');
+      card.className = 'thumb-card';
+      card.id = `card-${idx}`;
+      gallery.appendChild(card);
+      updateCardElement(idx);
+    });
+  }
+
+  function updateCardElement(idx) {
+    const item = items[idx];
+    const card = document.getElementById(`card-${idx}`);
+    if (!card || !item) return;
+
+    const isWaiting = item.finalClass === 'waiting';
+    const def = isWaiting
+      ? { label: '待機中', color: '#616161' }
+      : (CLASS_MAP[item.finalClass] || EMPTY_DEF);
+
+    card.className = 'thumb-card' +
+      (isWaiting ? '' : item.finalClass === 'none' ? ' is-empty' : item.finalClass === 'person' ? ' is-person' : ' has-animal');
+    card.style.display = matchesFilter(item) ? 'flex' : 'none';
+
+    const imgSrc = item.annotatedThumbUrl || item.thumbUrl || '';
+    const scoreBadge = !isWaiting && item.maxScore > 0 ? `${Math.round(item.maxScore * 100)}%` : `#${idx + 1}`;
+
+    let detailStr = '判定待機中';
+    if (!isWaiting) {
+      if (item.detections.length > 0) {
+        detailStr = item.detections.slice(0, 3).map(d => `${d.label}(${Math.round(d.score * 100)}%)`).join(' / ');
+      } else {
+        detailStr = '検知なし（空振り）';
+      }
+    }
+
+    const optionsHtml = [
+      ...CLASS_DEFS.map(d => `<option value="${d.key}" ${item.finalClass === d.key ? 'selected' : ''}>${d.label}</option>`),
+      `<option value="none" ${item.finalClass === 'none' ? 'selected' : ''}>空振り</option>`
+    ].join('');
+
+    card.innerHTML = `
+      <div class="thumb-img-wrap" onclick="openPreviewModal(${idx})">
+        ${imgSrc ? `<img src="${imgSrc}" alt="${escapeHtml(item.filename)}">` : ''}
+        <div class="badge-top-left" style="background:${def.color};">${def.label}</div>
+        <div class="badge-top-right">${scoreBadge}</div>
+      </div>
+      <div class="card-body">
+        <div class="filename-text" title="${escapeHtml(item.filename)}">${escapeHtml(item.filename)}</div>
+        <div class="detail-text">${detailStr}${item.isManual ? ' <span class="manual-tag">[手動修正]</span>' : ''}</div>
+        <select class="manual-select" onchange="handleManualChange(${idx}, this.value)" ${isWaiting ? 'disabled' : ''}>
+          ${optionsHtml}
+        </select>
+      </div>
+    `;
+  }
+
+  function handleManualChange(idx, newKey) {
+    const item = items[idx];
+    if (!item) return;
+    item.finalClass = newKey;
+    item.isManual = (newKey !== item.aiClass);
+    if (newKey === 'person') item.hasPerson = true;
+    updateCardElement(idx);
+    updateSummaryAndFilters();
+  }
+
+  async function openPreviewModal(idx) {
+    const item = items[idx];
+    if (!item) return;
+    document.getElementById('modalTitle').textContent = item.filename;
+    document.getElementById('previewModal').style.display = 'block';
+
+    const mCanvas = document.getElementById('modalCanvas');
+    const mCtx = mCanvas.getContext('2d');
+    const img = await loadImageFromFile(item.file);
+
+    const maxW = 1000;
+    const scale = Math.min(1, maxW / img.width);
+    mCanvas.width = Math.round(img.width * scale);
+    mCanvas.height = Math.round(img.height * scale);
+    mCtx.drawImage(img, 0, 0, mCanvas.width, mCanvas.height);
+
+    if (item.detections.length > 0) {
+      drawDetectionsOnContext(mCtx, item.detections, scale, scale, 3, 16);
+    }
+
+    const finalLabel = (CLASS_MAP[item.finalClass] || EMPTY_DEF).label;
+    const detList = item.detections.length > 0
+      ? item.detections.map(d => `${d.label}: ${(d.score * 100).toFixed(1)}%`).join(' ／ ')
+      : 'なし';
+
+    document.getElementById('modalInfo').innerHTML = `
+      <strong>最終判定：</strong>${finalLabel}${item.isManual ? '（手動修正済み）' : ''}<br>
+      <strong>AI検知内訳：</strong>${detList}<br>
+      <strong>元画像サイズ：</strong>${img.width} × ${img.height} px
+    `;
+  }
+
+  function closePreviewModal() {
+    document.getElementById('previewModal').style.display = 'none';
+  }
+
+  // ============================================================
+  // 集計サマリー・グラフ描画
+  // ============================================================
+  function getCounts() {
+    const counts = { none: 0 };
+    CLASS_DEFS.forEach(d => { counts[d.key] = 0; });
+    items.forEach(item => {
+      if (counts[item.finalClass] !== undefined) counts[item.finalClass]++;
+    });
+    return counts;
+  }
+
+  function updateSummaryAndFilters() {
+    renderFilterButtons();
+    const counts = getCounts();
+    const summaryPanel = document.getElementById('summaryPanel');
+    summaryPanel.style.display = 'block';
+
+    const chips = document.getElementById('statsChips');
+    chips.innerHTML = '';
+    [...CLASS_DEFS, EMPTY_DEF].forEach(d => {
+      const c = counts[d.key] || 0;
+      const el = document.createElement('span');
+      el.className = 'stat-chip';
+      el.style.background = d.color;
+      el.textContent = `${d.label}: ${c}枚`;
+      chips.appendChild(el);
+    });
+
+    const chartWrap = document.getElementById('chartWrap');
+    chartWrap.style.display = 'block';
+    if (chartInstance) chartInstance.destroy();
+
+    const labels = [...CLASS_DEFS, EMPTY_DEF].map(d => d.label);
+    const values = [...CLASS_DEFS, EMPTY_DEF].map(d => counts[d.key] || 0);
+    const colors = [...CLASS_DEFS, EMPTY_DEF].map(d => d.color);
+
+    const ctx = document.getElementById('summaryChart').getContext('2d');
+    chartInstance = new Chart(ctx, {
+      type: 'bar',
+      data: {
+        labels,
+        datasets: [{
+          label: '検出枚数',
+          data: values,
+          backgroundColor: colors,
+          borderRadius: 6
+        }]
+      },
+      options: {
+        responsive: true,
+        maintainAspectRatio: false,
+        plugins: { legend: { display: false } },
+        scales: {
+          y: { beginAtZero: true, ticks: { precision: 0 } }
+        }
+      }
+    });
+  }
+
+  // ============================================================
+  // CSV出力・リセット
+  // ============================================================
+  function exportCSV() {
+    if (items.length === 0) return;
+    let csv = '\ufeffファイル名,最終判定,AI初回判定,最大信頼度(%),AI検知頭数,AI検知内訳,手動修正\n';
+    items.forEach(item => {
+      const finalLabel = (CLASS_MAP[item.finalClass] || EMPTY_DEF).label;
+      const aiLabel = (CLASS_MAP[item.aiClass] || EMPTY_DEF).label;
+      const maxPct = item.maxScore > 0 ? (item.maxScore * 100).toFixed(1) : '0.0';
+      const detail = item.detections.map(d => `${d.label}:${Math.round(d.score * 100)}%`).join(' / ');
+      const manualStr = item.isManual ? 'あり' : 'なし';
+      csv += `"${item.filename.replace(/"/g, '""')}",${finalLabel},${aiLabel},${maxPct},${item.detections.length},"${detail}",${manualStr}\n`;
+    });
+
+    const now = new Date();
+    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const hm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+
+    const a = document.createElement('a');
+    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
+    a.download = `害獣判定-${ymd}-${hm}.csv`;
+    a.click();
+  }
+
+  function resetAll() {
+    if (isProcessing) return;
+    items = [];
+    activeFilter = 'all';
+    document.getElementById('imageInput').value = '';
+    gallery.innerHTML = '';
+    document.getElementById('summaryPanel').style.display = 'none';
+    btnRun.disabled = true;
+    btnCsv.disabled = true;
+    renderFilterButtons();
+    setStatus('データをクリアしました。新しい画像を選択してください。');
+  }
+
+  function escapeHtml(str) {
+    return String(str).replace(/[&<>"']/g, s => ({
+      '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
+    })[s]);
+  }
+</script>
+</body>
+</html>
