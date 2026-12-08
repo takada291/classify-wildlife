@@ -18,6 +18,8 @@
   <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.wasm.min.js"></script>
   <!-- Chart.js (グラフ描画) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
+  <!-- JSZip (獣あり画像ZIP書き出し / MITライセンス) -->
+  <script src="https://cdn.jsdelivr.net/npm/jszip@3.10.1/dist/jszip.min.js"></script>
 
   <style>
     :root {
@@ -133,11 +135,11 @@
     }
     .btn {
       flex: 1;
-      min-width: 160px;
-      padding: 12px 16px;
+      min-width: 150px;
+      padding: 12px 14px;
       border: none;
       border-radius: 8px;
-      font-size: 0.98rem;
+      font-size: 0.95rem;
       font-weight: bold;
       color: #fff;
       cursor: pointer;
@@ -148,6 +150,7 @@
     .btn:disabled { background: #bdbdbd !important; cursor: not-allowed; }
     .btn-teal { background: #00897b; }
     .btn-green { background: #2e7d32; }
+    .btn-purple { background: #6a1b9a; }
     .btn-orange { background: #ef6c00; }
     .btn-gray { background: #607d8b; }
 
@@ -398,7 +401,7 @@
   <!-- 操作パネル -->
   <div class="panel">
     <div class="header-row">
-      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.2</span></h1>
+      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.3</span></h1>
       <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
         📡 画像提供: 未設定
       </button>
@@ -424,6 +427,7 @@
     <div class="action-row">
       <button id="btnLoadModel" class="btn btn-teal" onclick="handleLoadModelClick()">📥 モデル事前読込</button>
       <button id="btnRun" class="btn btn-green" onclick="runBatchDetection()" disabled>⚡ 一括AI判定スタート</button>
+      <button id="btnZip" class="btn btn-purple" onclick="exportWildlifeZip()" disabled>📦 獣ありZIP保存</button>
       <button id="btnCsv" class="btn btn-orange" onclick="exportCSV()" disabled>📄 CSV出力</button>
       <button id="btnReset" class="btn btn-gray" onclick="resetAll()">🗑️ クリア</button>
     </div>
@@ -449,15 +453,15 @@
   <div class="panel">
     <div style="display:flex; justify-content:space-between; align-items:center; flex-wrap:wrap; gap:8px; margin-bottom:10px;">
       <h2 style="margin:0; font-size:1.05rem; color:#1b5e20;">🖼️ 判定結果ギャラリー</h2>
-      <span style="font-size:0.8rem; color:#607d8b;">画像クリックで拡大 ／ プルダウンで手動修正可</span>
+      <span style="font-size:0.8rem; color:#607d8b;">画像クリックで拡大 ／ プルダウンで手動修正可（ZIP・CSVへ即反映）</span>
     </div>
     <div id="filterBar" class="filter-bar"></div>
     <div id="gallery" class="gallery"></div>
   </div>
 
   <div class="footer-note">
-    ONNX Runtime Web (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
-    ※ 判定処理はすべてお使いのPCブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
+    ONNX Runtime Web (MIT) / JSZip (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
+    ※ 判定処理およびZIP生成はすべてお使いのPCブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
   </div>
 </div>
 
@@ -527,6 +531,7 @@
   const gallery = document.getElementById('gallery');
   const filterBar = document.getElementById('filterBar');
   const btnRun = document.getElementById('btnRun');
+  const btnZip = document.getElementById('btnZip');
   const btnCsv = document.getElementById('btnCsv');
   const btnLoadModel = document.getElementById('btnLoadModel');
 
@@ -579,6 +584,29 @@
 
   function isHeicFile(filename) {
     return /\.(heic|heif)$/i.test(filename || '');
+  }
+
+  function isWildlifeItem(item) {
+    return !item.isError &&
+      item.finalClass !== 'none' &&
+      item.finalClass !== 'person' &&
+      item.finalClass !== 'unsupported' &&
+      item.finalClass !== 'waiting';
+  }
+
+  function updateZipButtonState() {
+    const wildlifeCount = items.filter(isWildlifeItem).length;
+    btnZip.textContent = wildlifeCount > 0
+      ? `📦 獣ありZIP保存 (${wildlifeCount}枚)`
+      : '📦 獣ありZIP保存';
+    btnZip.disabled = isProcessing || wildlifeCount === 0;
+  }
+
+  function getTimestampTag() {
+    const now = new Date();
+    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+    const hm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
+    return `${ymd}-${hm}`;
   }
 
   // ============================================================
@@ -670,6 +698,8 @@
     activeFilter = 'all';
     document.getElementById('summaryPanel').style.display = 'none';
     btnCsv.disabled = true;
+    btnZip.disabled = true;
+    btnZip.textContent = '📦 獣ありZIP保存';
     btnRun.disabled = true;
 
     setStatus(`${files.length}枚の画像を読み込み中（軽量サムネイル生成）...`, 'busy');
@@ -901,6 +931,7 @@
     isProcessing = true;
     btnRun.disabled = true;
     btnCsv.disabled = true;
+    btnZip.disabled = true;
     document.getElementById('imageInput').disabled = true;
 
     const confThreshold = parseFloat(document.getElementById('thresholdSelect').value) || 0.25;
@@ -921,7 +952,6 @@
       for (let i = 0; i < items.length; i++) {
         const item = items[i];
 
-        // 事前に読込不可と判明している画像（HEIC等）はスキップ
         if (item.isError) {
           updateCardElement(i);
           progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
@@ -980,7 +1010,7 @@
       }
 
       const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
-      const hitCount = items.filter(x => x.finalClass !== 'none' && x.finalClass !== 'person' && x.finalClass !== 'unsupported').length;
+      const hitCount = items.filter(isWildlifeItem).length;
       const emptyCount = items.filter(x => x.finalClass === 'none').length;
       const errCount = items.filter(x => x.finalClass === 'unsupported').length;
       const errSuffix = errCount > 0 ? ` ／ 読込不可: ${errCount}枚` : '';
@@ -1001,6 +1031,99 @@
       isProcessing = false;
       btnRun.disabled = false;
       document.getElementById('imageInput').disabled = false;
+      updateZipButtonState();
+    }
+  }
+
+  // ============================================================
+  // 獣あり画像だけZIP保存（獣種別フォルダ分け・無劣化元画像・高速STORE）
+  // ============================================================
+  async function exportWildlifeZip() {
+    if (isProcessing) return;
+    if (typeof JSZip === 'undefined') {
+      alert('ZIP作成ライブラリ（JSZip）が読み込まれていません。オンライン環境でページを再読み込みしてください。');
+      return;
+    }
+
+    const targets = items.filter(isWildlifeItem);
+    if (targets.length === 0) {
+      alert('「獣あり」と判定された画像がありません。');
+      return;
+    }
+
+    isProcessing = true;
+    btnZip.disabled = true;
+    btnRun.disabled = true;
+    btnCsv.disabled = true;
+    progressTrack.style.display = 'block';
+    progressFill.style.width = '0%';
+
+    try {
+      const zip = new JSZip();
+      const usedPaths = new Set();
+
+      setStatus(`ZIPファイルを作成中... (0 / ${targets.length}枚)`, 'busy');
+
+      for (let i = 0; i < targets.length; i++) {
+        const item = targets[i];
+        const folderName = (CLASS_MAP[item.finalClass] || { label: 'その他' }).label;
+
+        // 同一フォルダ内のファイル名重複を自動回避
+        let safeName = item.filename;
+        let fullPath = `${folderName}/${safeName}`;
+        if (usedPaths.has(fullPath)) {
+          const dotIdx = safeName.lastIndexOf('.');
+          const base = dotIdx > 0 ? safeName.slice(0, dotIdx) : safeName;
+          const ext = dotIdx > 0 ? safeName.slice(dotIdx) : '';
+          let seq = 2;
+          while (usedPaths.has(`${folderName}/${base}_${seq}${ext}`)) {
+            seq++;
+          }
+          safeName = `${base}_${seq}${ext}`;
+          fullPath = `${folderName}/${safeName}`;
+        }
+        usedPaths.add(fullPath);
+
+        // JPG/PNGは再圧縮不要なため STORE（無圧縮）で高速格納
+        zip.file(fullPath, item.file, { compression: 'STORE' });
+
+        if (i % 10 === 0 || i === targets.length - 1) {
+          const pct = Math.round(((i + 1) / targets.length) * 50);
+          progressFill.style.width = `${pct}%`;
+          setStatus(`ZIPへ追加中... (${i + 1} / ${targets.length}枚)`, 'busy');
+          await yieldUI();
+        }
+      }
+
+      setStatus('ZIPアーカイブを書き出し中...', 'busy');
+      const blob = await zip.generateAsync(
+        { type: 'blob', compression: 'STORE' },
+        (meta) => {
+          progressFill.style.width = `${50 + Math.round(meta.percent * 0.5)}%`;
+        }
+      );
+
+      const zipName = `害獣判定_獣あり-${getTimestampTag()}.zip`;
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = zipName;
+      document.body.appendChild(a);
+      a.click();
+      document.body.removeChild(a);
+      setTimeout(() => URL.revokeObjectURL(url), 10000);
+
+      const sizeMb = (blob.size / (1024 * 1024)).toFixed(1);
+      setStatus(`📦 獣あり画像 ${targets.length}枚を獣種別フォルダ分けでZIP保存しました（${zipName} / ${sizeMb}MB）`);
+    } catch (err) {
+      console.error('ZIP作成エラー:', err);
+      setStatus('ZIP保存エラー: ' + err.message, 'error');
+    } finally {
+      progressTrack.style.display = 'none';
+      isProcessing = false;
+      btnRun.disabled = false;
+      btnCsv.disabled = (items.length === 0);
+      updateZipButtonState();
     }
   }
 
@@ -1073,12 +1196,7 @@
   function renderFilterButtons() {
     const counts = getCounts();
     const total = items.length;
-    const wildlifeCount = items.filter(x =>
-      x.finalClass !== 'none' &&
-      x.finalClass !== 'person' &&
-      x.finalClass !== 'unsupported' &&
-      x.finalClass !== 'waiting'
-    ).length;
+    const wildlifeCount = items.filter(isWildlifeItem).length;
 
     const defs = [
       { key: 'all', label: `すべて (${total})` },
@@ -1106,12 +1224,7 @@
 
   function matchesFilter(item) {
     if (activeFilter === 'all') return true;
-    if (activeFilter === 'wildlife') {
-      return item.finalClass !== 'none' &&
-        item.finalClass !== 'person' &&
-        item.finalClass !== 'unsupported' &&
-        item.finalClass !== 'waiting';
-    }
+    if (activeFilter === 'wildlife') return isWildlifeItem(item);
     return item.finalClass === activeFilter;
   }
 
@@ -1268,6 +1381,8 @@
 
   function updateSummaryAndFilters() {
     renderFilterButtons();
+    updateZipButtonState();
+
     const counts = getCounts();
     const summaryPanel = document.getElementById('summaryPanel');
     summaryPanel.style.display = 'block';
@@ -1336,14 +1451,14 @@
       csv += `"${item.filename.replace(/"/g, '""')}",${finalLabel},${aiLabel},${maxPct},${item.detections.length},"${detail}",${manualStr}\n`;
     });
 
-    const now = new Date();
-    const ymd = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
-    const hm = `${String(now.getHours()).padStart(2, '0')}${String(now.getMinutes()).padStart(2, '0')}`;
-
+    const url = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
     const a = document.createElement('a');
-    a.href = URL.createObjectURL(new Blob([csv], { type: 'text/csv;charset=utf-8;' }));
-    a.download = `害獣判定-${ymd}-${hm}.csv`;
+    a.href = url;
+    a.download = `害獣判定-${getTimestampTag()}.csv`;
+    document.body.appendChild(a);
     a.click();
+    document.body.removeChild(a);
+    setTimeout(() => URL.revokeObjectURL(url), 5000);
   }
 
   function resetAll() {
@@ -1355,6 +1470,8 @@
     document.getElementById('summaryPanel').style.display = 'none';
     btnRun.disabled = true;
     btnCsv.disabled = true;
+    btnZip.disabled = true;
+    btnZip.textContent = '📦 獣ありZIP保存';
     renderFilterButtons();
     setStatus('データをクリアしました。新しい画像を選択してください。');
   }
