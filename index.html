@@ -443,7 +443,7 @@
   <div class="panel">
     <div class="header-row">
       <div class="header-left">
-        <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v1.0.1</span></h1>
+        <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v1.0.3</span></h1>
         <span id="backendBadge" class="engine-badge">エンジン待機中</span>
       </div>
       <div class="header-right">
@@ -538,18 +538,17 @@
 
 <script>
   // ============================================================
-  // 設定エリア（全ファイル完全ローカル・25MB上限対策の2分割自動結合）
+  // 設定エリア（全ファイル完全ローカル・asyncify 2分割自動結合）
   // ============================================================
   const ONNX_MODEL_PARTS = [
     './yolox_s_wildlife.onnx.part1',
     './yolox_s_wildlife.onnx.part2'
   ];
   const WASM_RUNTIME_PARTS = [
-    './lib/ort-wasm-simd-threaded.jsep.wasm.part1',
-    './lib/ort-wasm-simd-threaded.jsep.wasm.part2'
+    './lib/ort-wasm-simd-threaded.asyncify.wasm.part1',
+    './lib/ort-wasm-simd-threaded.asyncify.wasm.part2'
   ];
-  const LOCAL_LIB_DIR = new URL('./lib/', window.location.href).href;
-  const LOCAL_WASM_MJS_URL = new URL('./lib/ort-wasm-simd-threaded.jsep.mjs', window.location.href).href;
+  const LOCAL_WASM_MJS_URL = new URL('./lib/ort-wasm-simd-threaded.asyncify.mjs', window.location.href).href;
 
   const MODEL_INPUT_SIZE = 640;
   const IOU_THRESHOLD = 0.50;
@@ -582,11 +581,10 @@
 
   let ortSession = null;
   let cachedModelBytes = null;
-  let cachedWasmBytes = null;
   let cachedWasmBlobUrl = null;
   let forceWasmFallback = false;
   let activeBackend = null;        // 'webgpu' | 'wasm' | null
-  let fallbackReason = '';         // WASM へ落ちた理由を記録
+  let fallbackReason = '';
 
   let prepCanvas = null;
   let thumbCanvas = null;
@@ -731,7 +729,7 @@
   }
 
   // ============================================================
-  // 分割バイナリ結合（ONNXモデル ＆ WASMランタイム共通）
+  // 分割バイナリ結合（ONNXモデル ＆ asyncify WASMランタイム共通）
   // ============================================================
   async function fetchAndMergeParts(urls, label) {
     const buffers = await Promise.all(urls.map(async (url) => {
@@ -751,16 +749,10 @@
     return merged;
   }
 
-  async function ensureWasmBytes() {
-    if (cachedWasmBytes) return cachedWasmBytes;
-    cachedWasmBytes = await fetchAndMergeParts(WASM_RUNTIME_PARTS, 'WASMランタイム');
-    return cachedWasmBytes;
-  }
-
-  async function ensureWasmBlobUrl() {
+  async function ensureWasmRuntimeUrl() {
     if (cachedWasmBlobUrl) return cachedWasmBlobUrl;
-    const bytes = await ensureWasmBytes();
-    const blob = new Blob([bytes], { type: 'application/wasm' });
+    const wasmBytes = await fetchAndMergeParts(WASM_RUNTIME_PARTS, 'WASMランタイム');
+    const blob = new Blob([wasmBytes], { type: 'application/wasm' });
     cachedWasmBlobUrl = URL.createObjectURL(blob);
     return cachedWasmBlobUrl;
   }
@@ -772,7 +764,7 @@
   }
 
   // ============================================================
-  // 明示的WebGPU試行（wasmBinary直渡し優先）＋WASM自動フォールバック
+  // 明示的WebGPU試行＋WASM自動フォールバック（asyncify完全ローカル）
   // ============================================================
   async function ensureOnnxSession() {
     if (ortSession) return ortSession;
@@ -780,14 +772,15 @@
       throw new Error("推論エンジン（./lib/ort.webgpu.min.js）が読み込まれていません。libフォルダの配置を確認してください。");
     }
 
-    const [wasmBytes, modelBytes] = await Promise.all([
-      ensureWasmBytes(),
+    const [wasmBlobUrl, modelBytes] = await Promise.all([
+      ensureWasmRuntimeUrl(),
       ensureModelBytes()
     ]);
 
-    // 方式A: ディレクトリURL + wasmBinary 直渡し（blob URL を使わず WebGPU と最も相性が良い）
-    ort.env.wasm.wasmPaths = LOCAL_LIB_DIR;
-    ort.env.wasm.wasmBinary = wasmBytes.buffer.slice(0);
+    ort.env.wasm.wasmPaths = {
+      mjs: LOCAL_WASM_MJS_URL,
+      wasm: wasmBlobUrl
+    };
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.simd = true;
 
@@ -801,7 +794,7 @@
         try {
           const adapter = await navigator.gpu.requestAdapter();
           if (!adapter) {
-            fallbackReason = 'GPUアダプタ未取得（ハードウェアアクセラレーション無効等）';
+            fallbackReason = 'GPUアダプタ未取得';
           } else {
             try {
               ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
@@ -814,7 +807,7 @@
               btnLoadModel.disabled = true;
               return ortSession;
             } catch (gpuErr) {
-              console.warn('WebGPU session create failed (wasmBinary mode):', gpuErr);
+              console.warn('WebGPU session create failed, fallback to wasm:', gpuErr);
               fallbackReason = (gpuErr && gpuErr.message) ? gpuErr.message : String(gpuErr);
             }
           }
@@ -825,26 +818,11 @@
       }
     }
 
-    // 2. WASM へフォールバック（wasmBinary 方式が失敗していた場合は Blob URL 方式でも試行）
-    try {
-      ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
-        executionProviders: ['wasm'],
-        graphOptimizationLevel: 'all'
-      });
-    } catch (wasmErr1) {
-      console.warn('WASM create failed with wasmBinary, retrying with Blob URL:', wasmErr1);
-      const wasmBlobUrl = await ensureWasmBlobUrl();
-      delete ort.env.wasm.wasmBinary;
-      ort.env.wasm.wasmPaths = {
-        mjs: LOCAL_WASM_MJS_URL,
-        wasm: wasmBlobUrl
-      };
-      ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
-        executionProviders: ['wasm'],
-        graphOptimizationLevel: 'all'
-      });
-    }
-
+    // 2. WASM へ自動フォールバック
+    ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
+      executionProviders: ['wasm'],
+      graphOptimizationLevel: 'all'
+    });
     activeBackend = 'wasm';
     updateBackendBadge();
     btnLoadModel.textContent = '✅ モデル準備完了 (WASM)';
