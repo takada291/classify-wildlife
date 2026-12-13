@@ -14,8 +14,8 @@
     gtag('config', 'G-WXBP6CPKLP');
   </script>
 
-  <!-- ONNX Runtime Web (WASM版 / MITライセンス) -->
-  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/ort.wasm.min.js"></script>
+  <!-- ONNX Runtime Web v1.31.1 (WebGPU + WASM 両対応ビルド / MITライセンス) -->
+  <script src="https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/ort.webgpu.min.js"></script>
   <!-- Chart.js (グラフ描画) -->
   <script src="https://cdn.jsdelivr.net/npm/chart.js"></script>
   <!-- JSZip (獣あり画像ZIP書き出し / MITライセンス) -->
@@ -63,6 +63,18 @@
       padding-bottom: 10px;
       margin-bottom: 14px;
     }
+    .header-left {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
+    .header-right {
+      display: flex;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 8px;
+    }
     h1 {
       margin: 0;
       font-size: 1.35rem;
@@ -76,7 +88,26 @@
       border-radius: 12px;
       font-weight: bold;
       vertical-align: middle;
-      margin-left: 6px;
+    }
+    .engine-badge {
+      font-size: 0.78rem;
+      padding: 4px 10px;
+      border-radius: 20px;
+      font-weight: bold;
+      background: #e3f2fd;
+      color: #0d47a1;
+      border: 1px solid #90caf9;
+      white-space: nowrap;
+    }
+    .engine-badge.gpu-on {
+      background: #fff3e0;
+      color: #e65100;
+      border-color: #ffb74d;
+    }
+    .engine-badge.wasm-on {
+      background: #e8f5e9;
+      color: #2e7d32;
+      border-color: #a5d6a7;
     }
     .consent-pill {
       font-size: 0.8rem;
@@ -93,6 +124,57 @@
       color: #1b5e20;
       border-color: #a5d6a7;
       font-weight: bold;
+    }
+
+    /* WebGPU / WASM 切替＆ベンチマークバー */
+    .bench-box {
+      background: #f1f8fe;
+      border: 1.5px solid #90caf9;
+      border-radius: 10px;
+      padding: 10px 12px;
+      margin-bottom: 14px;
+      display: flex;
+      justify-content: space-between;
+      align-items: center;
+      flex-wrap: wrap;
+      gap: 10px;
+    }
+    .bench-buttons {
+      display: flex;
+      gap: 8px;
+      flex-wrap: wrap;
+    }
+    .ep-btn {
+      padding: 7px 14px;
+      border-radius: 8px;
+      border: 1.5px solid #90a4ae;
+      background: #fff;
+      color: #37474f;
+      font-size: 0.84rem;
+      font-weight: bold;
+      cursor: pointer;
+      transition: all 0.15s;
+    }
+    .ep-btn.active-gpu {
+      background: #e65100;
+      color: #fff;
+      border-color: #bf360c;
+    }
+    .ep-btn.active-wasm {
+      background: #2e7d32;
+      color: #fff;
+      border-color: #1b5e20;
+    }
+    .ep-btn:disabled {
+      opacity: 0.5;
+      cursor: not-allowed;
+    }
+    .bench-meta {
+      font-size: 0.8rem;
+      color: #37474f;
+      line-height: 1.45;
+      flex: 1;
+      min-width: 240px;
     }
 
     .controls-grid {
@@ -417,10 +499,30 @@
   <!-- 操作パネル -->
   <div class="panel">
     <div class="header-row">
-      <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.4</span></h1>
-      <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
-        📡 画像提供: 未設定
-      </button>
+      <div class="header-left">
+        <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v0.5</span></h1>
+        <span id="backendBadge" class="engine-badge">エンジン未起動</span>
+      </div>
+      <div class="header-right">
+        <button id="consentToggleBtn" class="consent-pill" onclick="toggleConsent()">
+          📡 画像提供: 未設定
+        </button>
+      </div>
+    </div>
+
+    <!-- WebGPU / WASM 切替＆計測モニタ -->
+    <div class="bench-box">
+      <div class="bench-buttons">
+        <button type="button" class="ep-btn active-gpu" id="btnEpWebgpu" onclick="selectBackendMode('webgpu')">
+          ⚡ WebGPU優先（自動切替）
+        </button>
+        <button type="button" class="ep-btn" id="btnEpWasm" onclick="selectBackendMode('wasm')">
+          🐢 WASM固定（比較用）
+        </button>
+      </div>
+      <div class="bench-meta" id="benchMeta">
+        WebGPU対応チェック中...（初回推論のみシェーダー準備で時間がかかり、2枚目以降が実力値です）
+      </div>
     </div>
 
     <div class="controls-grid">
@@ -486,7 +588,7 @@
   </div>
 
   <div class="footer-note">
-    ONNX Runtime Web (MIT) / JSZip (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
+    ONNX Runtime Web v1.31.1 (MIT / WebGPU+WASM) / JSZip (MIT) / YOLOX-S Custom Wildlife Model (Apache-2.0)<br>
     ※ 判定処理およびZIP生成はすべてお使いのPCブラウザ内で完結します。学習協力に同意された場合でも「人」が検知された画像は自動除外されます。
   </div>
 </div>
@@ -514,7 +616,7 @@
     './yolox_s_wildlife.onnx.part1',
     './yolox_s_wildlife.onnx.part2'
   ];
-  const ORT_WASM_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.18.0/dist/';
+  const ORT_DIST_CDN = 'https://cdn.jsdelivr.net/npm/onnxruntime-web@1.31.1/dist/';
   const MODEL_INPUT_SIZE = 640;
   const IOU_THRESHOLD = 0.50;
   const MAX_DETECTIONS_PER_IMG = 30;
@@ -545,6 +647,12 @@
   // ============================================================
 
   let ortSession = null;
+  let cachedModelBytes = null;     // 結合済みモデルを保持（WebGPU/WASM切替時に再取得不要）
+  let desiredBackend = 'webgpu';   // 'webgpu' | 'wasm'
+  let activeBackend = null;        // 'webgpu' | 'wasm' | null
+  let fallbackNote = '';
+  let inferSamplesMs = [];
+
   let prepCanvas = null;
   let thumbCanvas = null;
   let uploadCanvas = null;
@@ -566,12 +674,138 @@
   const btnZip = document.getElementById('btnZip');
   const btnCsv = document.getElementById('btnCsv');
   const btnLoadModel = document.getElementById('btnLoadModel');
+  const backendBadge = document.getElementById('backendBadge');
+  const benchMeta = document.getElementById('benchMeta');
+  const btnEpWebgpu = document.getElementById('btnEpWebgpu');
+  const btnEpWasm = document.getElementById('btnEpWasm');
 
-  window.addEventListener('DOMContentLoaded', () => {
+  window.addEventListener('DOMContentLoaded', async () => {
     renderFilterButtons();
     initConsent();
+    await checkWebGpuSupport();
   });
 
+  // ============================================================
+  // WebGPU 対応確認・エンジン切替・ベンチマーク表示
+  // ============================================================
+  async function checkWebGpuSupport() {
+    if (!('gpu' in navigator) || !navigator.gpu) {
+      benchMeta.textContent = '環境チェック: このブラウザは WebGPU 非対応です（自動的に WASM で動作します）。';
+      return;
+    }
+    try {
+      const adapter = await navigator.gpu.requestAdapter();
+      if (adapter) {
+        const info = adapter.info || {};
+        const gpuName = [info.vendor, info.architecture, info.description].filter(Boolean).join(' / ');
+        benchMeta.textContent = `環境チェック: WebGPU 利用可能${gpuName ? `（${gpuName}）` : ''}。1枚目のみシェーダー準備が入り、2枚目以降が高速化します。`;
+      } else {
+        benchMeta.textContent = '環境チェック: GPUアダプタ未取得のため、自動的に WASM へフォールバックします。';
+      }
+    } catch (err) {
+      benchMeta.textContent = `環境チェック: WebGPU確認失敗（${err.message}）。自動的に WASM で動作します。`;
+    }
+  }
+
+  function updateBackendBadge() {
+    if (activeBackend === 'webgpu') {
+      backendBadge.textContent = '⚡ WebGPU稼働中';
+      backendBadge.className = 'engine-badge gpu-on';
+    } else if (activeBackend === 'wasm') {
+      backendBadge.textContent = fallbackNote ? '🐢 WASM稼働中(自動切替)' : '🐢 WASM稼働中';
+      backendBadge.className = 'engine-badge wasm-on';
+    } else {
+      backendBadge.textContent = 'エンジン未起動';
+      backendBadge.className = 'engine-badge';
+    }
+  }
+
+  function syncBackendButtons() {
+    btnEpWebgpu.className = 'ep-btn' + (desiredBackend === 'webgpu' ? ' active-gpu' : '');
+    btnEpWasm.className = 'ep-btn' + (desiredBackend === 'wasm' ? ' active-wasm' : '');
+  }
+
+  function setBackendButtonsDisabled(disabled) {
+    btnEpWebgpu.disabled = disabled;
+    btnEpWasm.disabled = disabled;
+  }
+
+  async function releaseCurrentSession() {
+    if (ortSession) {
+      try {
+        if (typeof ortSession.release === 'function') {
+          await ortSession.release();
+        }
+      } catch (e) {
+        console.warn('Session release warn:', e);
+      }
+      ortSession = null;
+    }
+    activeBackend = null;
+    fallbackNote = '';
+    inferSamplesMs = [];
+    updateBackendBadge();
+    btnLoadModel.textContent = '📥 モデル事前読込';
+    btnLoadModel.disabled = false;
+  }
+
+  async function selectBackendMode(mode) {
+    if (isProcessing || desiredBackend === mode) return;
+    desiredBackend = mode;
+    syncBackendButtons();
+
+    if (!ortSession) {
+      benchMeta.textContent = mode === 'webgpu'
+        ? 'モード設定: ⚡ WebGPU優先（失敗時は自動で WASM へ切替）'
+        : 'モード設定: 🐢 WASM固定（比較用・CPU 1スレッド）';
+      return;
+    }
+
+    isProcessing = true;
+    setBackendButtonsDisabled(true);
+    btnRun.disabled = true;
+    btnLoadModel.disabled = true;
+
+    try {
+      setStatus(
+        mode === 'webgpu'
+          ? '⏳ エンジンを ⚡ WebGPU へ切り替えています...'
+          : '⏳ エンジンを 🐢 WASM へ切り替えています...',
+        'busy'
+      );
+      await releaseCurrentSession();
+      const t0 = performance.now();
+      await ensureOnnxSession();
+      const sec = ((performance.now() - t0) / 1000).toFixed(2);
+      const label = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
+      setStatus(`${label} へ切り替え完了（${sec}秒）。「一括AI判定スタート」で速度を比較できます。`);
+    } catch (err) {
+      console.error(err);
+      setStatus('エンジン切替エラー: ' + err.message, 'error');
+    } finally {
+      isProcessing = false;
+      setBackendButtonsDisabled(false);
+      btnRun.disabled = (items.filter(x => !x.isError).length === 0);
+    }
+  }
+
+  function recordBenchSample(ms) {
+    inferSamplesMs.push(ms);
+    const totalCount = inferSamplesMs.length;
+    const allAvg = inferSamplesMs.reduce((a, b) => a + b, 0) / totalCount;
+    const tag = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
+    let msg = `${tag} 稼働中 ｜ 直近: ${(ms / 1000).toFixed(3)}秒 ｜ 全平均(${totalCount}枚): ${(allAvg / 1000).toFixed(3)}秒`;
+    if (totalCount >= 2) {
+      const warm = inferSamplesMs.slice(1);
+      const warmAvg = warm.reduce((a, b) => a + b, 0) / warm.length;
+      msg += ` ｜ 2枚目以降平均: ${(warmAvg / 1000).toFixed(3)}秒`;
+    }
+    benchMeta.textContent = msg;
+  }
+
+  // ============================================================
+  // 同意ダイアログ・共通ヘルパー
+  // ============================================================
   function initConsent() {
     const btn = document.getElementById('consentToggleBtn');
     if (!GAS_URL) {
@@ -648,9 +882,10 @@
   }
 
   // ============================================================
-  // ONNXモデル結合・読み込み
+  // ONNXモデル結合・明示的WebGPU試行＋WASM自動フォールバック
   // ============================================================
   async function fetchAndMergeModelParts(urls) {
+    if (cachedModelBytes) return cachedModelBytes;
     const buffers = await Promise.all(urls.map(async (url) => {
       const res = await fetch(url);
       if (!res.ok) {
@@ -665,7 +900,8 @@
       merged.set(new Uint8Array(buf), offset);
       offset += buf.byteLength;
     }
-    return merged;
+    cachedModelBytes = merged;
+    return cachedModelBytes;
   }
 
   async function ensureOnnxSession() {
@@ -673,34 +909,94 @@
     if (typeof ort === 'undefined') {
       throw new Error("ONNX Runtime Webが読み込まれていません。オンライン環境で再読み込みしてください。");
     }
-    ort.env.wasm.wasmPaths = ORT_WASM_CDN;
+
+    ort.env.wasm.wasmPaths = ORT_DIST_CDN;
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.simd = true;
 
     const modelBytes = await fetchAndMergeModelParts(ONNX_MODEL_PARTS);
-    ortSession = await ort.InferenceSession.create(modelBytes, {
+    fallbackNote = '';
+    inferSamplesMs = [];
+
+    // 1. WebGPU優先モードなら、まず ['webgpu'] 単独で明示的に試行
+    if (desiredBackend === 'webgpu') {
+      let canTryWebGpu = false;
+      if ('gpu' in navigator && navigator.gpu) {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (adapter) {
+            canTryWebGpu = true;
+          } else {
+            fallbackNote = 'GPUアダプタ未取得';
+          }
+        } catch (e) {
+          fallbackNote = 'GPUアダプタ取得エラー';
+        }
+      } else {
+        fallbackNote = 'WebGPU非対応ブラウザ';
+      }
+
+      if (canTryWebGpu) {
+        try {
+          // バッファ転送による破壊を防ぐためコピーを渡す
+          ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
+            executionProviders: ['webgpu'],
+            graphOptimizationLevel: 'all'
+          });
+          activeBackend = 'webgpu';
+          updateBackendBadge();
+          btnLoadModel.textContent = '✅ モデル準備完了 (WebGPU)';
+          btnLoadModel.disabled = true;
+          benchMeta.textContent = '⚡ WebGPU セッション起動完了（1枚目はシェーダー準備が入り、2枚目以降が爆速になります）';
+          return ortSession;
+        } catch (gpuErr) {
+          console.warn('WebGPU session create failed, fallback to wasm:', gpuErr);
+          fallbackNote = `WebGPU初期化失敗: ${gpuErr.message || '非対応'}`;
+        }
+      }
+    }
+
+    // 2. WASM（CPU）へフォールバックまたは固定起動
+    ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
       executionProviders: ['wasm'],
       graphOptimizationLevel: 'all'
     });
-    btnLoadModel.textContent = '✅ モデル準備完了';
+    activeBackend = 'wasm';
+    updateBackendBadge();
+    btnLoadModel.textContent = '✅ モデル準備完了 (WASM)';
     btnLoadModel.disabled = true;
+    benchMeta.textContent = fallbackNote
+      ? `🐢 WASM へ自動フォールバックしました（理由: ${fallbackNote}）`
+      : '🐢 WASM（CPU 1スレッド）セッション起動完了';
     return ortSession;
   }
 
   async function handleLoadModelClick() {
+    if (isProcessing) return;
+    isProcessing = true;
+    setBackendButtonsDisabled(true);
     btnLoadModel.disabled = true;
     btnLoadModel.textContent = '⏳ 結合・読込中...';
-    setStatus('分割モデル (part1 / part2) を結合して読み込んでいます...', 'busy');
+    setStatus(
+      desiredBackend === 'webgpu'
+        ? '分割モデルを結合し、WebGPU で初期化しています...'
+        : '分割モデルを結合し、WASM で初期化しています...',
+      'busy'
+    );
     try {
       const t0 = performance.now();
       await ensureOnnxSession();
       const sec = ((performance.now() - t0) / 1000).toFixed(2);
-      setStatus(`YOLOX-S 害獣判定モデルの準備が完了しました（${sec}秒）。`);
+      const label = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
+      setStatus(`YOLOX-S 害獣判定モデルの準備が完了しました（${sec}秒 / ${label}）。`);
     } catch (err) {
       console.error(err);
       setStatus('モデル読込エラー: ' + err.message, 'error');
       btnLoadModel.disabled = false;
       btnLoadModel.textContent = '📥 モデル事前読込';
+    } finally {
+      isProcessing = false;
+      setBackendButtonsDisabled(false);
     }
   }
 
@@ -850,7 +1146,6 @@
     });
   }
 
-  // 高解像度の枠付き画像Blobを生成（ZIP保存用）
   async function createAnnotatedImageBlob(img, item, maxSide = ANNOTATED_EXPORT_MAX_SIDE) {
     if (!exportCanvas) exportCanvas = document.createElement('canvas');
     const scale = Math.min(1, maxSide / Math.max(img.width, img.height));
@@ -872,7 +1167,6 @@
       drawDetectionsOnContext(ectx, item.detections, scale, scale, lineWidth, fontSize, w);
     }
 
-    // 手動修正された場合は左上に最終判定バッジを付与（特にAI未検知から手動変更した画像向け）
     if (item.isManual) {
       const def = CLASS_MAP[item.finalClass] || EMPTY_DEF;
       const badgeText = `手動修正: ${def.label}`;
@@ -900,7 +1194,7 @@
   }
 
   // ============================================================
-  // YOLOX-S 前処理・後処理（Stretch 640x640 / BGR 0-255 / 7クラス）
+  // YOLOX-S 前処理・GPU対応推論（実行時WASM退避付き）・後処理
   // ============================================================
   function preprocessImageToTensor(img) {
     if (!prepCanvas) {
@@ -940,9 +1234,7 @@
     return inter / (areaA + areaB - inter + 1e-6);
   }
 
-  function postprocessYoloxMultiClass(outputTensor, imgW, imgH, confThreshold) {
-    const data = outputTensor.data;
-    const dims = outputTensor.dims; // [1, 8400, 12]
+  function postprocessYoloxMultiClass(outputData, dims, imgW, imgH, confThreshold) {
     const numAnchors = dims[1];
     const numProps = dims[2];
     const numClasses = numProps - 5;
@@ -953,13 +1245,13 @@
     const candidates = [];
     for (let i = 0; i < numAnchors; i++) {
       const off = i * numProps;
-      const objConf = data[off + 4];
+      const objConf = outputData[off + 4];
       if (objConf < confThreshold) continue;
 
       let bestClsIdx = 0;
       let bestClsConf = 0;
       for (let c = 0; c < numClasses; c++) {
-        const sc = data[off + 5 + c];
+        const sc = outputData[off + 5 + c];
         if (sc > bestClsConf) {
           bestClsConf = sc;
           bestClsIdx = c;
@@ -968,10 +1260,10 @@
       const score = objConf * bestClsConf;
       if (score < confThreshold) continue;
 
-      const cx = data[off];
-      const cy = data[off + 1];
-      const bw = data[off + 2];
-      const bh = data[off + 3];
+      const cx = outputData[off];
+      const cy = outputData[off + 1];
+      const bw = outputData[off + 2];
+      const bh = outputData[off + 3];
 
       const x1 = Math.max(0, (cx - bw / 2) * scaleX);
       const y1 = Math.max(0, (cy - bh / 2) * scaleY);
@@ -1009,6 +1301,65 @@
     return kept;
   }
 
+  async function runInferenceOnImage(img, confThreshold, isRetry = false) {
+    await ensureOnnxSession();
+    const inputName = ortSession.inputNames[0] || 'images';
+    const outputName = ortSession.outputNames[0] || 'output';
+
+    let inputTensor = null;
+    let results = null;
+    const t0 = performance.now();
+
+    try {
+      inputTensor = preprocessImageToTensor(img);
+      results = await ortSession.run({ [inputName]: inputTensor });
+      const outputTensor = results[outputName];
+
+      // WebGPU 推論時は出力が GPU メモリ側にあるため getData() で安全に読み出す
+      const outputData = (typeof outputTensor.getData === 'function')
+        ? await outputTensor.getData()
+        : outputTensor.data;
+      const dims = outputTensor.dims;
+
+      const dets = postprocessYoloxMultiClass(outputData, dims, img.width, img.height, confThreshold);
+      const elapsedMs = performance.now() - t0;
+      recordBenchSample(elapsedMs);
+      return dets;
+    } catch (err) {
+      // WebGPU 実行時エラーが出た場合、セッション解放後に WASM へ自動退避してリトライ
+      if (activeBackend === 'webgpu' && !isRetry) {
+        console.warn('WebGPU runtime error, falling back to WASM:', err);
+        const errReason = (err && err.message) ? err.message : '実行時エラー';
+        if (inputTensor && typeof inputTensor.dispose === 'function') {
+          inputTensor.dispose();
+          inputTensor = null;
+        }
+        if (results) {
+          Object.values(results).forEach(t => {
+            if (t && typeof t.dispose === 'function') t.dispose();
+          });
+          results = null;
+        }
+        await releaseCurrentSession();
+        desiredBackend = 'wasm';
+        syncBackendButtons();
+        await ensureOnnxSession();
+        fallbackNote = `WebGPU実行失敗: ${errReason}`;
+        updateBackendBadge();
+        benchMeta.textContent = `🐢 WebGPU実行エラーのため WASM へ自動退避しました（${errReason}）`;
+        return await runInferenceOnImage(img, confThreshold, true);
+      }
+      throw err;
+    } finally {
+      if (inputTensor && typeof inputTensor.dispose === 'function') inputTensor.dispose();
+      if (results) {
+        Object.values(results).forEach(t => {
+          if (t && typeof t.dispose === 'function') t.dispose();
+        });
+      }
+    }
+  }
+
   // ============================================================
   // 複数枚 一括直列AI判定ループ
   // ============================================================
@@ -1016,21 +1367,25 @@
     if (items.length === 0 || isProcessing) return;
 
     isProcessing = true;
+    setBackendButtonsDisabled(true);
     btnRun.disabled = true;
     btnCsv.disabled = true;
     btnZip.disabled = true;
     document.getElementById('imageInput').disabled = true;
 
     const confThreshold = parseFloat(document.getElementById('thresholdSelect').value) || 0.25;
+    inferSamplesMs = [];
 
     try {
       if (!ortSession) {
-        setStatus('YOLOX-Sモデルを結合・読み込み中...', 'busy');
+        setStatus(
+          desiredBackend === 'webgpu'
+            ? 'YOLOX-Sモデルを結合し、WebGPU で初期化中...'
+            : 'YOLOX-Sモデルを結合し、WASM で初期化中...',
+          'busy'
+        );
         await ensureOnnxSession();
       }
-
-      const inputName = ortSession.inputNames[0] || 'images';
-      const outputName = ortSession.outputNames[0] || 'output';
 
       progressTrack.style.display = 'block';
       progressFill.style.width = '0%';
@@ -1045,20 +1400,15 @@
           continue;
         }
 
-        setStatus(`AI判定中... (${i + 1} / ${items.length}枚) : ${item.filename}`, 'busy');
+        const epLabel = activeBackend === 'webgpu' ? 'WebGPU' : 'WASM';
+        setStatus(`AI判定中 [${epLabel}]... (${i + 1} / ${items.length}枚) : ${item.filename}`, 'busy');
 
-        let inputTensor = null;
-        let results = null;
         try {
           const img = await loadImageFromFile(item.file);
           item.origW = img.width;
           item.origH = img.height;
 
-          inputTensor = preprocessImageToTensor(img);
-          results = await ortSession.run({ [inputName]: inputTensor });
-          const outputTensor = results[outputName];
-
-          const dets = postprocessYoloxMultiClass(outputTensor, img.width, img.height, confThreshold);
+          const dets = await runInferenceOnImage(img, confThreshold);
           item.detections = dets;
           item.hasPerson = dets.some(d => d.classKey === 'person');
 
@@ -1083,26 +1433,20 @@
             ? 'HEIC非対応（JPG変換が必要）'
             : '画像読込・解析エラー';
           updateCardElement(i);
-        } finally {
-          if (inputTensor && typeof inputTensor.dispose === 'function') inputTensor.dispose();
-          if (results) {
-            Object.values(results).forEach(t => {
-              if (t && typeof t.dispose === 'function') t.dispose();
-            });
-          }
         }
 
         progressFill.style.width = `${Math.round(((i + 1) / items.length) * 100)}%`;
         await yieldUI();
       }
 
-      const elapsed = ((performance.now() - tStart) / 1000).toFixed(1);
+      const elapsed = ((performance.now() - tStart) / 1000).toFixed(2);
       const hitCount = items.filter(isWildlifeItem).length;
       const emptyCount = items.filter(x => x.finalClass === 'none').length;
       const errCount = items.filter(x => x.finalClass === 'unsupported').length;
       const errSuffix = errCount > 0 ? ` ／ 読込不可: ${errCount}枚` : '';
+      const finalEp = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
 
-      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚${errSuffix}`);
+      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒 / ${finalEp}）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚${errSuffix}`);
       updateSummaryAndFilters();
       btnCsv.disabled = false;
 
@@ -1116,6 +1460,7 @@
     } finally {
       progressTrack.style.display = 'none';
       isProcessing = false;
+      setBackendButtonsDisabled(false);
       btnRun.disabled = false;
       document.getElementById('imageInput').disabled = false;
       updateZipButtonState();
@@ -1161,6 +1506,7 @@
     const includeAnnotated = (zipMode === 'both' || zipMode === 'annotated');
 
     isProcessing = true;
+    setBackendButtonsDisabled(true);
     btnZip.disabled = true;
     btnRun.disabled = true;
     btnCsv.disabled = true;
@@ -1227,6 +1573,7 @@
     } finally {
       progressTrack.style.display = 'none';
       isProcessing = false;
+      setBackendButtonsDisabled(false);
       btnRun.disabled = false;
       btnCsv.disabled = (items.length === 0);
       document.getElementById('zipModeSelect').disabled = false;
