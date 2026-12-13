@@ -188,6 +188,7 @@
       font-weight: bold;
       font-size: 0.92rem;
       line-height: 1.45;
+      word-break: break-word;
     }
     .status-bar.busy { background: #fff3e0; color: #e65100; }
     .status-bar.error { background: #ffebee; color: #c62828; }
@@ -442,7 +443,7 @@
   <div class="panel">
     <div class="header-row">
       <div class="header-left">
-        <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v1.0</span></h1>
+        <h1>🦌 害獣判定 <span class="ver-badge">YOLOX-S v1.0.1</span></h1>
         <span id="backendBadge" class="engine-badge">エンジン待機中</span>
       </div>
       <div class="header-right">
@@ -547,17 +548,18 @@
     './lib/ort-wasm-simd-threaded.jsep.wasm.part1',
     './lib/ort-wasm-simd-threaded.jsep.wasm.part2'
   ];
+  const LOCAL_LIB_DIR = new URL('./lib/', window.location.href).href;
   const LOCAL_WASM_MJS_URL = new URL('./lib/ort-wasm-simd-threaded.jsep.mjs', window.location.href).href;
 
   const MODEL_INPUT_SIZE = 640;
   const IOU_THRESHOLD = 0.50;
   const MAX_DETECTIONS_PER_IMG = 30;
-  const ANNOTATED_EXPORT_MAX_SIDE = 2048; // 枠付きZIP書き出し時の最大長辺(px)
+  const ANNOTATED_EXPORT_MAX_SIDE = 2048;
 
   // GASウェブアプリURL（引き継ぎ済み）
   const GAS_URL = "https://script.google.com/macros/s/AKfycbypheIjer5kQKsmc-D6brlmiGh53qGKbWdKxrQI9eVMhZa98ozJGcu7Pg9MjAihAo0CZw/exec";
-  const GAS_MAX_UPLOAD_PER_BATCH = 20;   // 1回の判定で吸い上げる最大枚数
-  const GAS_UPLOAD_INTERVAL_MS = 1200;    // 連続送信間隔（ミリ秒）
+  const GAS_MAX_UPLOAD_PER_BATCH = 20;
+  const GAS_UPLOAD_INTERVAL_MS = 1200;
 
   // wildlife_classes.json の順 (0〜6) に完全一致
   const CLASS_DEFS = [
@@ -579,10 +581,12 @@
   // ============================================================
 
   let ortSession = null;
-  let cachedModelBytes = null;     // 結合済みONNXモデルを保持
-  let cachedWasmBlobUrl = null;    // 結合済みWASMランタイムのBlob URLを保持
-  let forceWasmFallback = false;   // WebGPU実行時エラー発生時にWASMへ自動退避
+  let cachedModelBytes = null;
+  let cachedWasmBytes = null;
+  let cachedWasmBlobUrl = null;
+  let forceWasmFallback = false;
   let activeBackend = null;        // 'webgpu' | 'wasm' | null
+  let fallbackReason = '';         // WASM へ落ちた理由を記録
 
   let prepCanvas = null;
   let thumbCanvas = null;
@@ -619,12 +623,15 @@
     if (activeBackend === 'webgpu') {
       backendBadge.textContent = '⚡ WebGPU稼働中';
       backendBadge.className = 'engine-badge gpu-on';
+      backendBadge.title = 'WebGPUで高速稼働中';
     } else if (activeBackend === 'wasm') {
       backendBadge.textContent = '🐢 WASM稼働中';
       backendBadge.className = 'engine-badge wasm-on';
+      backendBadge.title = fallbackReason ? `WebGPU切替理由: ${fallbackReason}` : 'WASM稼働中';
     } else {
       backendBadge.textContent = 'エンジン待機中';
       backendBadge.className = 'engine-badge';
+      backendBadge.title = '';
     }
   }
 
@@ -744,10 +751,16 @@
     return merged;
   }
 
-  async function ensureWasmRuntimeUrl() {
+  async function ensureWasmBytes() {
+    if (cachedWasmBytes) return cachedWasmBytes;
+    cachedWasmBytes = await fetchAndMergeParts(WASM_RUNTIME_PARTS, 'WASMランタイム');
+    return cachedWasmBytes;
+  }
+
+  async function ensureWasmBlobUrl() {
     if (cachedWasmBlobUrl) return cachedWasmBlobUrl;
-    const wasmBytes = await fetchAndMergeParts(WASM_RUNTIME_PARTS, 'WASMランタイム');
-    const blob = new Blob([wasmBytes], { type: 'application/wasm' });
+    const bytes = await ensureWasmBytes();
+    const blob = new Blob([bytes], { type: 'application/wasm' });
     cachedWasmBlobUrl = URL.createObjectURL(blob);
     return cachedWasmBlobUrl;
   }
@@ -759,7 +772,7 @@
   }
 
   // ============================================================
-  // 明示的WebGPU試行＋WASM自動フォールバック（完全ローカル）
+  // 明示的WebGPU試行（wasmBinary直渡し優先）＋WASM自動フォールバック
   // ============================================================
   async function ensureOnnxSession() {
     if (ortSession) return ortSession;
@@ -767,44 +780,71 @@
       throw new Error("推論エンジン（./lib/ort.webgpu.min.js）が読み込まれていません。libフォルダの配置を確認してください。");
     }
 
-    // 分割されたWASMランタイムとONNXモデルを並列で取得・結合
-    const [wasmBlobUrl, modelBytes] = await Promise.all([
-      ensureWasmRuntimeUrl(),
+    const [wasmBytes, modelBytes] = await Promise.all([
+      ensureWasmBytes(),
       ensureModelBytes()
     ]);
 
-    ort.env.wasm.wasmPaths = {
-      mjs: LOCAL_WASM_MJS_URL,
-      wasm: wasmBlobUrl
-    };
+    // 方式A: ディレクトリURL + wasmBinary 直渡し（blob URL を使わず WebGPU と最も相性が良い）
+    ort.env.wasm.wasmPaths = LOCAL_LIB_DIR;
+    ort.env.wasm.wasmBinary = wasmBytes.buffer.slice(0);
     ort.env.wasm.numThreads = 1;
     ort.env.wasm.simd = true;
 
-    // 1. WebGPU を明示的に試行（対応環境なら爆速動作）
-    if (!forceWasmFallback && 'gpu' in navigator && navigator.gpu) {
-      try {
-        const adapter = await navigator.gpu.requestAdapter();
-        if (adapter) {
-          ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
-            executionProviders: ['webgpu'],
-            graphOptimizationLevel: 'all'
-          });
-          activeBackend = 'webgpu';
-          updateBackendBadge();
-          btnLoadModel.textContent = '✅ モデル準備完了 (WebGPU)';
-          btnLoadModel.disabled = true;
-          return ortSession;
+    fallbackReason = '';
+
+    // 1. WebGPU を明示的に試行
+    if (!forceWasmFallback) {
+      if (!('gpu' in navigator) || !navigator.gpu) {
+        fallbackReason = 'ブラウザが WebGPU 非対応';
+      } else {
+        try {
+          const adapter = await navigator.gpu.requestAdapter();
+          if (!adapter) {
+            fallbackReason = 'GPUアダプタ未取得（ハードウェアアクセラレーション無効等）';
+          } else {
+            try {
+              ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
+                executionProviders: ['webgpu'],
+                graphOptimizationLevel: 'all'
+              });
+              activeBackend = 'webgpu';
+              updateBackendBadge();
+              btnLoadModel.textContent = '✅ モデル準備完了 (WebGPU)';
+              btnLoadModel.disabled = true;
+              return ortSession;
+            } catch (gpuErr) {
+              console.warn('WebGPU session create failed (wasmBinary mode):', gpuErr);
+              fallbackReason = (gpuErr && gpuErr.message) ? gpuErr.message : String(gpuErr);
+            }
+          }
+        } catch (adapterErr) {
+          console.warn('requestAdapter failed:', adapterErr);
+          fallbackReason = (adapterErr && adapterErr.message) ? adapterErr.message : String(adapterErr);
         }
-      } catch (gpuErr) {
-        console.warn('WebGPU session create failed, fallback to wasm:', gpuErr);
       }
     }
 
-    // 2. 非対応または初期化失敗時は WASM へ自動フォールバック
-    ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
-      executionProviders: ['wasm'],
-      graphOptimizationLevel: 'all'
-    });
+    // 2. WASM へフォールバック（wasmBinary 方式が失敗していた場合は Blob URL 方式でも試行）
+    try {
+      ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all'
+      });
+    } catch (wasmErr1) {
+      console.warn('WASM create failed with wasmBinary, retrying with Blob URL:', wasmErr1);
+      const wasmBlobUrl = await ensureWasmBlobUrl();
+      delete ort.env.wasm.wasmBinary;
+      ort.env.wasm.wasmPaths = {
+        mjs: LOCAL_WASM_MJS_URL,
+        wasm: wasmBlobUrl
+      };
+      ortSession = await ort.InferenceSession.create(modelBytes.slice(), {
+        executionProviders: ['wasm'],
+        graphOptimizationLevel: 'all'
+      });
+    }
+
     activeBackend = 'wasm';
     updateBackendBadge();
     btnLoadModel.textContent = '✅ モデル準備完了 (WASM)';
@@ -823,7 +863,10 @@
       await ensureOnnxSession();
       const sec = ((performance.now() - t0) / 1000).toFixed(2);
       const label = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
-      setStatus(`YOLOX-S 害獣判定モデルの準備が完了しました（${sec}秒 / ${label}）。`);
+      const reasonSuffix = (activeBackend === 'wasm' && fallbackReason)
+        ? ` ※WebGPU切替理由: ${fallbackReason}`
+        : '';
+      setStatus(`YOLOX-S 害獣判定モデルの準備が完了しました（${sec}秒 / ${label}）。${reasonSuffix}`);
     } catch (err) {
       console.error(err);
       setStatus('モデル読込エラー: ' + err.message, 'error');
@@ -1148,7 +1191,6 @@
       results = await ortSession.run({ [inputName]: inputTensor });
       const outputTensor = results[outputName];
 
-      // WebGPU 推論時は出力が GPU メモリ側にあるため getData() で安全に読み出す
       const outputData = (typeof outputTensor.getData === 'function')
         ? await outputTensor.getData()
         : outputTensor.data;
@@ -1156,9 +1198,9 @@
 
       return postprocessYoloxMultiClass(outputData, dims, img.width, img.height, confThreshold);
     } catch (err) {
-      // WebGPU 実行時エラー発生時はセッション解放後に WASM へ自動退避してリトライ
       if (activeBackend === 'webgpu' && !isRetry) {
         console.warn('WebGPU runtime error, falling back to WASM:', err);
+        fallbackReason = `推論実行時エラー: ${(err && err.message) ? err.message : String(err)}`;
         if (inputTensor && typeof inputTensor.dispose === 'function') {
           inputTensor.dispose();
           inputTensor = null;
@@ -1263,8 +1305,11 @@
       const errCount = items.filter(x => x.finalClass === 'unsupported').length;
       const errSuffix = errCount > 0 ? ` ／ 読込不可: ${errCount}枚` : '';
       const finalEp = activeBackend === 'webgpu' ? '⚡ WebGPU' : '🐢 WASM';
+      const reasonSuffix = (activeBackend === 'wasm' && fallbackReason)
+        ? ` ※WebGPU切替理由: ${fallbackReason}`
+        : '';
 
-      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒 / ${finalEp}）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚${errSuffix}`);
+      setStatus(`🎉 全${items.length}枚の判定完了（${elapsed}秒 / ${finalEp}）｜獣あり: ${hitCount}枚 ／ 空振り: ${emptyCount}枚${errSuffix}${reasonSuffix}`);
       updateSummaryAndFilters();
       btnCsv.disabled = false;
 
